@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.LightFlow" parent="Theme.AppCompat.NoActionBar">
+        <item name="colorPrimary">@color/flow_cyan</item>
+        <item name="colorPrimaryDark">@color/flow_bg</item>
+        <item name="colorAccent">@color/flow_cyan</item>
+        <item name="android:windowBackground">@drawable/bg_flow_root</item>
+        <item name="android:statusBarColor">@color/flow_bg</item>
+        <item name="android:navigationBarColor">@color/flow_bg</item>
+        <item name="android:textColorPrimary">@color/flow_text</item>
+        <item name="android:textColorSecondary">@color/flow_text_dim</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorControlActivated">@color/flow_cyan</item>
+        <item name="alertDialogTheme">@style/Theme.LightFlow.Dialog</item>
+        <item name="android:alertDialogTheme">@style/Theme.LightFlow.Dialog</item>
+    </style>
+
+    <style name="Theme.LightFlow.Dialog" parent="Theme.AppCompat.Dialog.Alert">
+        <item name="android:windowBackground">@color/flow_surface_high</item>
+        <item name="colorAccent">@color/flow_cyan</item>
+        <item name="android:textColorPrimary">@color/flow_text</item>
+        <item name="android:textColorSecondary">@color/flow_text_dim</item>
+    </style>
+</resources>

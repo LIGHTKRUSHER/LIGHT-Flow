@@ -1,0 +1,482 @@
+package com.lightkrusher.flow
+
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import java.util.Locale
+import kotlin.math.roundToInt
+
+data class CmdResult(
+    val label: String,
+    val cmd: String,
+    val ok: Boolean,
+    val output: String,
+    val skipped: Boolean = false
+)
+
+data class RunReport(val title: String, val results: List<CmdResult>) {
+    val okCount: Int get() = results.count { it.ok && !it.skipped }
+    val failCount: Int get() = results.count { !it.ok && !it.skipped }
+    val skippedCount: Int get() = results.count { it.skipped }
+}
+
+data class DeviceState(
+    val settings: Map<String, String>,
+    val modes: List<Int>,
+    val activeHz: Int?,
+    val gameCaps: Set<String>,
+    val fixedPerfSupported: Boolean,
+    val freeRamMb: Long,
+    val totalRamMb: Long,
+    val batteryTempC: Float?,
+    val batteryLevel: Int?
+)
+
+/**
+ * Builds and runs the actual smoothness tweaks through Shizuku's shell.
+ * Every change is backed up first so "Restore Defaults" can undo it.
+ */
+object FlowEngine {
+    const val PRESET_REFRESH = 60
+
+    val STATE_KEYS = listOf(
+        "global" to "window_animation_scale",
+        "global" to "transition_animation_scale",
+        "global" to "animator_duration_scale",
+        "global" to "disable_window_blur",
+        "global" to "wifi_scan_always_enabled",
+        "global" to "ble_scan_always_enabled",
+        "global" to "low_power",
+        "system" to "min_refresh_rate",
+        "system" to "peak_refresh_rate"
+    )
+
+    private val ANIM_KEYS = listOf(
+        "window_animation_scale" to "Animasi jendela 0.5x",
+        "transition_animation_scale" to "Animasi transisi 0.5x",
+        "animator_duration_scale" to "Animasi durasi 0.5x"
+    )
+
+    val DOWNSCALE_OPTIONS = listOf(0, 90, 80, 70, 60)
+
+    // ------------------------------------------------------------------ helpers
+
+    private fun shQuote(s: String): String = "'" + s.replace("'", "'\\''") + "'"
+
+    private fun ratioString(percent: Int): String =
+        String.format(Locale.US, "%.2f", percent / 100.0).trimEnd('0').trimEnd('.')
+
+    private fun readSettings(keys: List<Pair<String, String>>): Map<String, String> {
+        if (!Shell.granted()) return emptyMap()
+        val script = keys.joinToString("; ") { (t, k) ->
+            "printf '%s\\n' '${t}|${k}='\"\$(settings get $t $k 2>/dev/null)\""
+        }
+        val r = Shell.exec(script, 20000L)
+        val map = HashMap<String, String>()
+        for (line in r.output.lines()) {
+            val i = line.indexOf('=')
+            if (i <= 0) continue
+            val key = line.substring(0, i).trim()
+            if (!key.contains('|')) continue
+            map[key] = line.substring(i + 1).trim()
+        }
+        return map
+    }
+
+    private fun parseBackup(raw: String?): Map<String, String> {
+        val map = HashMap<String, String>()
+        if (raw.isNullOrBlank()) return map
+        for (line in raw.lines()) {
+            val i = line.indexOf('=')
+            if (i <= 0) continue
+            map[line.substring(0, i).trim()] = line.substring(i + 1).trim()
+        }
+        return map
+    }
+
+    fun ensureBackup(ctx: Context) {
+        val prefs = Prefs(ctx)
+        if (prefs.backup != null) return
+        val vals = readSettings(STATE_KEYS)
+        if (vals.isEmpty()) return
+        prefs.backup = vals.entries.joinToString("\n") { "${it.key}=${it.value}" }
+    }
+
+    private fun describe(r: Shell.Result): String {
+        val out = r.output.replace(Regex("\\s+"), " ").trim()
+        return when {
+            r.timedOut -> "Timeout — proses dihentikan" + if (out.isEmpty()) "" else " · ${out.take(160)}"
+            r.ok && out.isEmpty() -> "OK"
+            out.isEmpty() -> "Gagal (exit ${r.exit})"
+            else -> out.take(300)
+        }
+    }
+
+    private fun runStep(label: String, cmd: String, timeoutMs: Long = 20000L, onProgress: (String) -> Unit): CmdResult {
+        onProgress(label)
+        val r = Shell.exec(cmd, timeoutMs)
+        return CmdResult(label, cmd, r.ok, describe(r))
+    }
+
+    private fun put(table: String, key: String, value: String): String = "settings put $table $key $value"
+
+    private fun restoreValueCmd(ctx: Context, table: String, key: String, fallback: String?): Pair<String, String> {
+        val map = parseBackup(Prefs(ctx).backup)
+        val v = map["$table|$key"]
+        val label = "Restore $table/$key"
+        return when {
+            v == null && fallback != null -> label to "settings put $table $key ${shQuote(fallback)}"
+            v == null -> label to "settings delete $table $key"
+            v.isBlank() || v == "null" -> label to "settings delete $table $key"
+            else -> label to "settings put $table $key ${shQuote(v)}"
+        }
+    }
+
+    /** Parses the subcommands supported by `cmd game` on this ROM. */
+    fun gameCapabilities(): Set<String> {
+        val r = Shell.exec("cmd game help", 12000L)
+        if (r.output.isBlank()) return emptySet()
+        val caps = HashSet<String>()
+        val re = Regex("^\\s{2}([a-z][a-z-]*)\\b")
+        for (line in r.output.lines()) {
+            val m = re.find(line) ?: continue
+            caps.add(m.groupValues[1])
+        }
+        return caps
+    }
+
+    // ------------------------------------------------------------------ game section
+
+    private fun gameSteps(
+        games: List<GameInfo>,
+        caps: Set<String>,
+        downscale: Int,
+        onProgress: (String) -> Unit
+    ): List<CmdResult> {
+        val out = ArrayList<CmdResult>()
+        if (games.isEmpty()) {
+            out.add(CmdResult("Game Boost", "-", false, "Belum ada game terpilih / terpasang", skipped = true))
+            return out
+        }
+        if (!caps.contains("mode")) {
+            out.add(
+                CmdResult(
+                    "Game Mode performance",
+                    "cmd game mode performance",
+                    false,
+                    "cmd game mode tidak tersedia di ROM ini",
+                    skipped = true
+                )
+            )
+        }
+        if (downscale > 0 && !caps.contains("downscale")) {
+            out.add(
+                CmdResult(
+                    "OS Downscale",
+                    "cmd game downscale",
+                    false,
+                    "cmd game downscale tidak tersedia di ROM ini",
+                    skipped = true
+                )
+            )
+        }
+        for (g in games) {
+            if (caps.contains("mode")) {
+                out.add(runStep("Game Mode performance · ${g.name}", "cmd game mode performance ${g.pkg}", 20000L, onProgress))
+            }
+            if (caps.contains("fps")) {
+                out.add(runStep("FPS override 60 · ${g.name}", "cmd game fps 60 ${g.pkg}", 20000L, onProgress))
+            }
+            if (downscale > 0 && caps.contains("downscale")) {
+                out.add(
+                    runStep(
+                        "OS Downscale ${ratioString(downscale)}x · ${g.name}",
+                        "cmd game downscale ${ratioString(downscale)} ${g.pkg}",
+                        20000L,
+                        onProgress
+                    )
+                )
+            }
+            out.add(runStep("Prioritas aktif · ${g.name}", "cmd activity set-standby-bucket ${g.pkg} active", 15000L, onProgress))
+            out.add(runStep("Doze whitelist · ${g.name}", "cmd deviceidle whitelist +${g.pkg}", 15000L, onProgress))
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------------ actions
+
+    /** One-tap SMOOTH 60 preset. Updates prefs to match the applied state. */
+    fun applySmooth(ctx: Context, games: List<GameInfo>, onProgress: (String) -> Unit = {}): RunReport {
+        val prefs = Prefs(ctx)
+        ensureBackup(ctx)
+        prefs.refreshTarget = PRESET_REFRESH
+        prefs.animFast = true
+        prefs.blurOff = true
+        prefs.scanOff = true
+
+        val caps = gameCapabilities()
+        val steps = ArrayList<Pair<String, String>>()
+        val hz = "$PRESET_REFRESH.0"
+        steps.add("Kunci layar ${PRESET_REFRESH}Hz (min)" to put("system", "min_refresh_rate", hz))
+        steps.add("Kunci layar ${PRESET_REFRESH}Hz (peak)" to put("system", "peak_refresh_rate", hz))
+        for ((k, label) in ANIM_KEYS) {
+            steps.add(label to put("global", k, "0.5"))
+        }
+        steps.add("Matikan blur jendela" to put("global", "disable_window_blur", "1"))
+        steps.add("Kurangi scan Wi-Fi" to put("global", "wifi_scan_always_enabled", "0"))
+        steps.add("Kurangi scan Bluetooth" to put("global", "ble_scan_always_enabled", "0"))
+        steps.add("Matikan hemat baterai" to put("global", "low_power", "0"))
+        if (prefs.fixedPerf) {
+            prefs.fixedPerfApplied = true
+            steps.add("Fixed Performance Mode" to "cmd power set-fixed-performance-mode-enabled true")
+        }
+
+        val results = ArrayList<CmdResult>()
+        for ((label, cmd) in steps) {
+            results.add(runStep(label, cmd, 20000L, onProgress))
+        }
+        results.addAll(gameSteps(games, caps, prefs.gameDownscale, onProgress))
+        results.add(runStep("Bebaskan RAM (kill background)", "am kill-all", 20000L, onProgress))
+        return RunReport("SMOOTH 60 diterapkan", results)
+    }
+
+    fun applyGameMode(ctx: Context, games: List<GameInfo>, onProgress: (String) -> Unit = {}): RunReport {
+        val caps = gameCapabilities()
+        val prefs = Prefs(ctx)
+        val results = gameSteps(games, caps, prefs.gameDownscale, onProgress)
+        return RunReport("Game Mode diterapkan", results)
+    }
+
+    fun setRefresh(ctx: Context, hz: Int, onProgress: (String) -> Unit = {}): RunReport {
+        val prefs = Prefs(ctx)
+        ensureBackup(ctx)
+        prefs.refreshTarget = hz
+        val results = ArrayList<CmdResult>()
+        if (hz <= 0) {
+            results.add(runStep("Refresh rate Auto (min)", "settings delete system min_refresh_rate", 20000L, onProgress))
+            results.add(runStep("Refresh rate Auto (peak)", "settings delete system peak_refresh_rate", 20000L, onProgress))
+        } else {
+            val value = "$hz.0"
+            results.add(runStep("Kunci layar ${hz}Hz (min)", put("system", "min_refresh_rate", value), 20000L, onProgress))
+            results.add(runStep("Kunci layar ${hz}Hz (peak)", put("system", "peak_refresh_rate", value), 20000L, onProgress))
+        }
+        return RunReport(if (hz <= 0) "Refresh rate: Auto" else "Refresh rate: ${hz}Hz", results)
+    }
+
+    fun applyToggle(ctx: Context, key: String, on: Boolean, onProgress: (String) -> Unit = {}): RunReport {
+        val prefs = Prefs(ctx)
+        ensureBackup(ctx)
+        val steps = ArrayList<Pair<String, String>>()
+        val title: String
+        when (key) {
+            "anim_fast" -> {
+                prefs.animFast = on
+                title = "Animasi cepat ${if (on) "ON" else "OFF"}"
+                for ((k, _) in ANIM_KEYS) {
+                    if (on) {
+                        val label = when (k) {
+                            "window_animation_scale" -> "Animasi jendela 0.5x"
+                            "transition_animation_scale" -> "Animasi transisi 0.5x"
+                            else -> "Animasi durasi 0.5x"
+                        }
+                        steps.add(label to put("global", k, "0.5"))
+                    } else {
+                        steps.add(restoreValueCmd(ctx, "global", k, "1.0"))
+                    }
+                }
+            }
+            "blur_off" -> {
+                prefs.blurOff = on
+                title = "Blur jendela ${if (on) "OFF" else "ON"}"
+                if (on) steps.add("Matikan blur jendela" to put("global", "disable_window_blur", "1"))
+                else steps.add(restoreValueCmd(ctx, "global", "disable_window_blur", "0"))
+            }
+            "scan_off" -> {
+                prefs.scanOff = on
+                title = "Scan Wi-Fi/Bluetooth ${if (on) "OFF" else "ON"}"
+                if (on) {
+                    steps.add("Kurangi scan Wi-Fi" to put("global", "wifi_scan_always_enabled", "0"))
+                    steps.add("Kurangi scan Bluetooth" to put("global", "ble_scan_always_enabled", "0"))
+                } else {
+                    steps.add(restoreValueCmd(ctx, "global", "wifi_scan_always_enabled", null))
+                    steps.add(restoreValueCmd(ctx, "global", "ble_scan_always_enabled", null))
+                }
+            }
+            "fixed_perf" -> {
+                prefs.fixedPerf = on
+                prefs.fixedPerfApplied = on
+                title = "Fixed Performance Mode ${if (on) "ON" else "OFF"}"
+                steps.add("Fixed Performance Mode ${if (on) "ON" else "OFF"}" to "cmd power set-fixed-performance-mode-enabled $on")
+            }
+            else -> return RunReport("Fine tune", emptyList())
+        }
+        val results = ArrayList<CmdResult>()
+        for ((label, cmd) in steps) {
+            results.add(runStep(label, cmd, 20000L, onProgress))
+        }
+        return RunReport(title, results)
+    }
+
+    fun setGameDownscale(ctx: Context, games: List<GameInfo>, percent: Int, onProgress: (String) -> Unit = {}): RunReport {
+        val prefs = Prefs(ctx)
+        prefs.gameDownscale = percent
+        val caps = gameCapabilities()
+        val results = ArrayList<CmdResult>()
+        val title = if (percent <= 0) "OS Downscale: Off" else "OS Downscale: ${ratioString(percent)}x"
+        if (games.isEmpty()) {
+            results.add(CmdResult("OS Downscale", "-", false, "Belum ada game terpilih / terpasang", skipped = true))
+            return RunReport(title, results)
+        }
+        if (!caps.contains("downscale")) {
+            results.add(CmdResult("OS Downscale", "cmd game downscale", false, "cmd game downscale tidak tersedia di ROM ini", skipped = true))
+            return RunReport(title, results)
+        }
+        for (g in games) {
+            if (percent <= 0) {
+                results.add(runStep("OS Downscale off · ${g.name}", "cmd game downscale disable ${g.pkg}", 20000L, onProgress))
+            } else {
+                results.add(
+                    runStep(
+                        "OS Downscale ${ratioString(percent)}x · ${g.name}",
+                        "cmd game downscale ${ratioString(percent)} ${g.pkg}",
+                        20000L,
+                        onProgress
+                    )
+                )
+            }
+        }
+        return RunReport(title, results)
+    }
+
+    fun compileGames(ctx: Context, games: List<GameInfo>, onProgress: (String) -> Unit = {}): RunReport {
+        if (games.isEmpty()) {
+            return RunReport(
+                "Compile AOT",
+                listOf(CmdResult("AOT compile", "cmd package compile", false, "Belum ada game terpilih / terpasang", skipped = true))
+            )
+        }
+        val results = ArrayList<CmdResult>()
+        for (g in games) {
+            results.add(
+                runStep(
+                    "AOT compile · ${g.name} (bisa 1–3 menit)",
+                    "cmd package compile -m speed -f ${g.pkg}",
+                    420000L,
+                    onProgress
+                )
+            )
+        }
+        return RunReport("Compile AOT selesai", results)
+    }
+
+    fun restoreDefaults(ctx: Context, games: List<GameInfo>, onProgress: (String) -> Unit = {}): RunReport {
+        val prefs = Prefs(ctx)
+        val backup = parseBackup(prefs.backup)
+        val cmds = ArrayList<Pair<String, String>>()
+
+        for ((t, k) in STATE_KEYS) {
+            val key = "$t|$k"
+            if (backup.isEmpty()) {
+                cmds.add("Reset $t/$k" to "settings delete $t $k")
+            } else {
+                val v = backup[key]
+                cmds.add(
+                    "Restore $t/$k" to if (v.isNullOrBlank() || v == "null") {
+                        "settings delete $t $k"
+                    } else {
+                        "settings put $t $k ${shQuote(v)}"
+                    }
+                )
+            }
+        }
+
+        val caps = gameCapabilities()
+        for (g in games) {
+            if (caps.contains("mode")) {
+                cmds.add("Game Mode standard · ${g.name}" to "cmd game mode standard ${g.pkg}")
+            }
+            if (caps.contains("downscale")) {
+                cmds.add("OS Downscale off · ${g.name}" to "cmd game downscale disable ${g.pkg}")
+            }
+            cmds.add("Lepas Doze whitelist · ${g.name}" to "cmd deviceidle whitelist -${g.pkg}")
+        }
+        if (prefs.fixedPerfApplied || prefs.fixedPerf) {
+            cmds.add("Fixed Performance Mode off" to "cmd power set-fixed-performance-mode-enabled false")
+        }
+
+        val results = ArrayList<CmdResult>()
+        for ((label, cmd) in cmds) {
+            results.add(runStep(label, cmd, 25000L, onProgress))
+        }
+
+        prefs.refreshTarget = 0
+        prefs.animFast = false
+        prefs.blurOff = false
+        prefs.scanOff = false
+        prefs.fixedPerf = false
+        prefs.fixedPerfApplied = false
+        prefs.gameDownscale = 0
+        return RunReport("Restore Defaults", results)
+    }
+
+    // ------------------------------------------------------------------ state
+
+    fun readState(ctx: Context): DeviceState {
+        val settings = readSettings(STATE_KEYS)
+        val displayOut = Shell.exec(
+            "dumpsys display | grep -E 'mSupportedModes|mSupportedRefreshRates|mActiveModeId|fps=|refreshRate=' | head -40",
+            20000L
+        ).output
+        val modes = parseModes(displayOut)
+        val activeHz = parseActiveHz(displayOut)
+        val caps = gameCapabilities()
+        val powerHelp = Shell.exec("cmd power help", 12000L).output
+        val fixedPerfSupported = powerHelp.contains("set-fixed-performance-mode-enabled")
+
+        val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val mi = ActivityManager.MemoryInfo()
+        if (am != null) am.getMemoryInfo(mi)
+        val freeMb = mi.availMem / (1024L * 1024L)
+        val totalMb = mi.totalMem / (1024L * 1024L)
+
+        var temp: Float? = null
+        var level: Int? = null
+        try {
+            val intent = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            if (intent != null) {
+                val t = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+                if (t != Int.MIN_VALUE) temp = t / 10f
+                val l = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                if (l >= 0) level = l
+            }
+        } catch (_: Throwable) {
+        }
+
+        return DeviceState(settings, modes, activeHz, caps, fixedPerfSupported, freeMb, totalMb, temp, level)
+    }
+
+    private fun parseModes(out: String): List<Int> {
+        val set = sortedSetOf<Int>()
+        Regex("(?:fps|refreshRate)=([0-9]+(?:\\.[0-9]+)?)").findAll(out).forEach {
+            it.groupValues[1].toFloatOrNull()?.roundToInt()?.let { hz -> set.add(hz) }
+        }
+        Regex("mSupportedRefreshRates=\\[([^\\]]*)]").find(out)?.groupValues?.get(1)?.split(',')?.forEach {
+            it.trim().toFloatOrNull()?.roundToInt()?.let { hz -> set.add(hz) }
+        }
+        return set.filter { it in 20..240 }
+    }
+
+    private fun parseActiveHz(out: String): Int? {
+        val ids = HashMap<Int, Int>()
+        val rec = Regex("id=(\\d+)[^}]*?(?:fps|refreshRate)=([0-9]+(?:\\.[0-9]+)?)")
+        rec.findAll(out).forEach { m ->
+            val id = m.groupValues[1].toIntOrNull() ?: return@forEach
+            val hz = m.groupValues[2].toFloatOrNull()?.roundToInt() ?: return@forEach
+            ids[id] = hz
+        }
+        val active = Regex("mActiveModeId=(\\d+)").find(out)?.groupValues?.get(1)?.toIntOrNull()
+        return active?.let { ids[it] }
+    }
+}

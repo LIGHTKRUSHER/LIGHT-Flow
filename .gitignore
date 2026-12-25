@@ -1,0 +1,20 @@
+# Built application files
+*.apk
+*.aab
+
+# Gradle / build output
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+
+# Keystore files (never commit secrets)
+*.jks
+*.keystore
+release.jks
+
+# Logs
+*.log

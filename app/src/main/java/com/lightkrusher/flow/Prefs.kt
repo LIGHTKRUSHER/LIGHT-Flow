@@ -1,0 +1,80 @@
+package com.lightkrusher.flow
+
+import android.content.Context
+
+/**
+ * Local state for LIGHT-Flow. Switches mirror what the app has applied so the
+ * UI always shows the current tuning state of the device.
+ */
+class Prefs(context: Context) {
+    private val sp = context.applicationContext.getSharedPreferences("light_flow", Context.MODE_PRIVATE)
+
+    var refreshTarget: Int
+        get() = sp.getInt("refresh_target", 0) // 0 = Auto
+        set(v) = sp.edit().putInt("refresh_target", v).apply()
+
+    var animFast: Boolean
+        get() = sp.getBoolean("anim_fast", false)
+        set(v) = sp.edit().putBoolean("anim_fast", v).apply()
+
+    var blurOff: Boolean
+        get() = sp.getBoolean("blur_off", false)
+        set(v) = sp.edit().putBoolean("blur_off", v).apply()
+
+    var scanOff: Boolean
+        get() = sp.getBoolean("scan_off", false)
+        set(v) = sp.edit().putBoolean("scan_off", v).apply()
+
+    var fixedPerf: Boolean
+        get() = sp.getBoolean("fixed_perf", false)
+        set(v) = sp.edit().putBoolean("fixed_perf", v).apply()
+
+    var fixedPerfApplied: Boolean
+        get() = sp.getBoolean("fixed_perf_applied", false)
+        set(v) = sp.edit().putBoolean("fixed_perf_applied", v).apply()
+
+    /** 0 = off, otherwise percent (50..90) mapped to 0.50..0.90 */
+    var gameDownscale: Int
+        get() = sp.getInt("game_downscale", 0)
+        set(v) = sp.edit().putInt("game_downscale", v).apply()
+
+    var customGames: Set<String>
+        get() = sp.getStringSet("custom_games", emptySet())?.toSet() ?: emptySet()
+        set(v) = sp.edit().putStringSet("custom_games", HashSet(v)).apply()
+
+    /** null means "all installed games enabled" */
+    fun enabledGames(): Set<String>? = sp.getStringSet("games_enabled", null)?.toSet()
+
+    fun saveEnabledGames(v: Set<String>) {
+        sp.edit().putStringSet("games_enabled", HashSet(v)).apply()
+    }
+
+    /** Snapshot of original system settings taken before the first change. */
+    var backup: String?
+        get() = sp.getString("backup_settings", null)
+        set(v) = sp.edit().putString("backup_settings", v).apply()
+
+    var lastTitle: String
+        get() = sp.getString("last_title", "")
+        set(v) = sp.edit().putString("last_title", v).apply()
+
+    var lastBody: String
+        get() = sp.getString("last_body", "")
+        set(v) = sp.edit().putString("last_body", v).apply()
+
+    var lastOk: Int
+        get() = sp.getInt("last_ok", 0)
+        set(v) = sp.edit().putInt("last_ok", v).apply()
+
+    var lastFail: Int
+        get() = sp.getInt("last_fail", 0)
+        set(v) = sp.edit().putInt("last_fail", v).apply()
+
+    var lastSkipped: Int
+        get() = sp.getInt("last_skipped", 0)
+        set(v) = sp.edit().putInt("last_skipped", v).apply()
+
+    var lastTime: Long
+        get() = sp.getLong("last_time", 0L)
+        set(v) = sp.edit().putLong("last_time", v).apply()
+}

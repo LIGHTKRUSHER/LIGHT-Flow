@@ -1,0 +1,106 @@
+name: Release LIGHT-Flow
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - name: Decode release keystore from secret (base64)
+        env:
+          RELEASE_KEYSTORE: ${{ secrets.RELEASE_KEYSTORE }}
+        run: |
+          printf '%s' "$RELEASE_KEYSTORE" | base64 -d > "$RUNNER_TEMP/release-keystore.jks"
+          test -s "$RUNNER_TEMP/release-keystore.jks" || { echo "::error::Secret RELEASE_KEYSTORE kosong atau bukan base64 yang valid"; exit 1; }
+          echo "Keystore release didekode ke $RUNNER_TEMP/release-keystore.jks"
+
+      - name: Build Release APK
+        env:
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          : "${RELEASE_KEYSTORE_PASSWORD:?Secret RELEASE_KEYSTORE_PASSWORD belum diset}"
+          : "${RELEASE_KEY_ALIAS:?Secret RELEASE_KEY_ALIAS belum diset}"
+          : "${RELEASE_KEY_PASSWORD:?Secret RELEASE_KEY_PASSWORD belum diset}"
+          ./gradlew assembleRelease \
+            -PRELEASE_KEYSTORE="$RUNNER_TEMP/release-keystore.jks" \
+            -PRELEASE_KEYSTORE_PASSWORD="$RELEASE_KEYSTORE_PASSWORD" \
+            -PRELEASE_KEY_ALIAS="$RELEASE_KEY_ALIAS" \
+            -PRELEASE_KEY_PASSWORD="$RELEASE_KEY_PASSWORD" \
+            --no-daemon --stacktrace
+
+      - name: Rename APK, verify signature & checksum
+        id: pkg
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          OUT="LIGHT-Flow-v${VERSION}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$OUT"
+          SIZE=$(du -h "$OUT" | cut -f1)
+          BYTES=$(stat -c%s "$OUT")
+          SHA=$(sha256sum "$OUT" | cut -d' ' -f1)
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          if [ -x "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --verbose --print-certs "$OUT"
+          else
+            echo "::warning::apksigner tidak ditemukan di $APKSIGNER"
+          fi
+          echo "apk=$OUT" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "size=$SIZE" >> "$GITHUB_OUTPUT"
+          echo "bytes=$BYTES" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Upload: $OUT ($SIZE, $BYTES bytes, sha256 $SHA)"
+
+      - name: Create Release & Upload APK
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ steps.pkg.outputs.apk }}
+          tag_name: ${{ github.ref_name }}
+          name: LIGHT-Flow ${{ github.ref_name }} — Smooth 60 Engine
+          body: |
+            ## LIGHT-Flow ${{ github.ref_name }} — Smooth 60 Engine
+
+            APK non-root yang jalan lewat **Shizuku** buat bikin HP & game lebih mulus di 60fps.
+
+            ### Fitur
+            - **SMOOTH 60** satu tap: kunci refresh rate 60Hz, animasi 0.5x, matikan blur, kurangi scan Wi-Fi/Bluetooth, matikan hemat baterai, Game Mode performance, prioritas aktif + doze whitelist, dan bebas RAM.
+            - **Refresh Rate**: pilih Auto / 60 / 90 / 120Hz (mengikuti mode layar yang terdeteksi).
+            - **Game Boost**: deteksi game terpasang (CODM diprioritaskan), tambah game manual, **OS Downscale** via `cmd game downscale` (Off / 0.9x / 0.8x / 0.7x / 0.6x), **Terapkan Game Mode**, dan **Compile AOT**.
+            - **Fine Tuning**: toggle animasi, blur, scan Wi-Fi/BT, dan Fixed Performance Mode.
+            - **Ringkasan Kondisi**: target refresh rate, suhu baterai, RAM bebas, jumlah game aktif, dukungan `cmd game` di ROM.
+            - **Tips CODM Anti-Patah** + catatan jujur buat OPPO A53 (CPH2139 / Snapdragon 460 / ColorOS 12.1).
+            - **Backup & Restore Defaults**: semua setelan sistem yang diubah disimpan dulu dan bisa dikembalikan.
+            - Semua perubahan pakai Shizuku (ADB shell) tanpa root, lengkap dengan log perintah.
+
+            ### Ukuran & checksum
+            - File: `${{ steps.pkg.outputs.apk }}` (${{ steps.pkg.outputs.size }})
+            - SHA-256: `${{ steps.pkg.outputs.sha }}`
+
+            ### Cara pakai
+            1. Install Shizuku, start lewat Wireless Debugging / ADB.
+            2. Install APK ini, buka, lalu izinkan permintaan Shizuku.
+            3. Pilih game, tekan **SMOOTH 60**, lalu main.
+          draft: false
+          prerelease: false

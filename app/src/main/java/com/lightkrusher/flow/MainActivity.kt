@@ -1,0 +1,1518 @@
+package com.lightkrusher.flow
+
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import rikka.shizuku.Shizuku
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+
+class MainActivity : AppCompatActivity() {
+
+    companion object {
+        private const val REQ_SHIZUKU = 4242
+        private const val PACKAGE_SHIZUKU = "moe.shizuku.privileged.api"
+    }
+
+    private lateinit var prefs: Prefs
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "flow-worker").apply { isDaemon = true }
+    }
+
+    private var busy = false
+    private var pendingAction: (() -> Unit)? = null
+    private var lastState: DeviceState? = null
+    private var lastModes: List<Int> = emptyList()
+    private var suppressSwitch = false
+    private val switches = HashMap<String, SwitchCompat>()
+    private val switchRows = HashMap<String, LinearLayout>()
+
+    private lateinit var scroll: ScrollView
+    private lateinit var statusPill: TextView
+    private lateinit var heroCard: LinearLayout
+    private lateinit var heroSubtitle: TextView
+    private lateinit var heroMeta: TextView
+    private lateinit var refreshChipsHost: LinearLayout
+    private lateinit var refreshNote: TextView
+    private lateinit var gamesHost: LinearLayout
+    private lateinit var capsText: TextView
+    private lateinit var downscaleHost: LinearLayout
+    private lateinit var sysStateText: TextView
+    private lateinit var lastTitle: TextView
+    private lateinit var lastMeta: TextView
+    private lateinit var lastDetailBtn: TextView
+    private lateinit var fixedPerfSub: TextView
+    private lateinit var statRefreshValue: TextView
+    private lateinit var statRefreshSub: TextView
+    private lateinit var statTempValue: TextView
+    private lateinit var statTempSub: TextView
+    private lateinit var statRamValue: TextView
+    private lateinit var statRamSub: TextView
+    private lateinit var statGameValue: TextView
+    private lateinit var statGameSub: TextView
+
+    private val heroSubtitleDefault = "Kunci 60Hz • Game Mode performa • animasi cepat • anti-blur • bebas RAM"
+    private val fixedPerfDesc = "Paksa performa maksimal — HP lebih panas & boros. Default off."
+
+    // ---------------------------------------------------------------- Shizuku listeners
+
+    private val permissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+        if (requestCode == REQ_SHIZUKU) {
+            val granted = grantResult == PackageManager.PERMISSION_GRANTED
+            runOnUiThread {
+                refreshStatusPill()
+                val action = pendingAction
+                pendingAction = null
+                if (granted) {
+                    toast("Izin Shizuku diberikan ✓")
+                    action?.invoke()
+                } else {
+                    toast("Izin Shizuku ditolak")
+                    syncControls()
+                }
+                refreshStatusAsync()
+            }
+        }
+    }
+
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
+        runOnUiThread {
+            refreshStatusPill()
+            refreshStatusAsync()
+        }
+    }
+
+    private val binderDeadListener = Shizuku.OnBinderDeadListener {
+        runOnUiThread {
+            lastState = null
+            refreshStatusPill()
+            applyFixedPerfAvailability()
+            capsText.text = "Shizuku mati — aktifkan lagi buat cek dukungan cmd game."
+            sysStateText.text = "Shizuku mati — status sistem nggak kebaca."
+        }
+    }
+
+    // ---------------------------------------------------------------- lifecycle
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = Prefs(this)
+        setupWindow()
+        buildUi()
+        registerShizuku()
+        refreshStatusPill()
+        syncControls()
+        renderGames()
+        updateLastCard()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshStatusPill()
+        updateLastCard()
+        refreshStatusAsync()
+    }
+
+    override fun onDestroy() {
+        try {
+            Shizuku.removeRequestPermissionResultListener(permissionListener)
+            Shizuku.removeBinderReceivedListener(binderReceivedListener)
+            Shizuku.removeBinderDeadListener(binderDeadListener)
+        } catch (_: Throwable) {
+        }
+        executor.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun setupWindow() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            @Suppress("DEPRECATION")
+            window.statusBarColor = Color.TRANSPARENT
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        } else {
+            @Suppress("DEPRECATION")
+            window.statusBarColor = color(R.color.flow_bg)
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = color(R.color.flow_bg)
+        }
+    }
+
+    private fun registerShizuku() {
+        try {
+            Shizuku.addRequestPermissionResultListener(permissionListener)
+            Shizuku.addBinderReceivedListener(binderReceivedListener)
+            Shizuku.addBinderDeadListener(binderDeadListener)
+        } catch (_: Throwable) {
+        }
+    }
+
+    // ---------------------------------------------------------------- UI construction
+
+    private fun buildUi() {
+        val root = FrameLayout(this).apply { setBackgroundResource(R.drawable.bg_flow_root) }
+        scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        root.addView(
+            scroll,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        if (Build.VERSION.SDK_INT >= 30) {
+            ViewCompat.setOnApplyWindowInsetsListener(scroll) { v, insets ->
+                val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+                v.setPadding(0, bars.top, 0, bars.bottom)
+                insets
+            }
+            ViewCompat.requestApplyInsets(scroll)
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(16), dp(18), dp(28))
+        }
+        scroll.addView(
+            content,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        setContentView(root)
+
+        content.addView(buildHeader())
+        content.addView(
+            makeText(deviceSummary(), 11.5f, color(R.color.flow_text_muted)).apply {
+                setPadding(0, dp(10), 0, dp(16))
+            }
+        )
+        content.addView(buildHero())
+        content.addView(buildStatusCard())
+        content.addView(buildRefreshCard())
+        content.addView(buildGamesCard())
+        content.addView(buildTuneCard())
+        content.addView(buildTipsCard())
+        content.addView(buildLastCard())
+        content.addView(buildRestoreButton())
+        content.addView(
+            makeText("LIGHT-Flow v${BuildConfig.VERSION_NAME} · by LIGHTKRUSHER · Shizuku 13.1.5", 10.5f, color(R.color.flow_text_muted)).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(16), 0, 0)
+            }
+        )
+    }
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(16), dp(16), dp(16))
+        background = shapeBg(this@MainActivity, color(R.color.flow_surface), 20, color(R.color.flow_border), 1)
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(14) }
+    }
+
+    private fun space(w: Int): View = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(w, 1)
+    }
+
+    private fun sectionHeader(iconRes: Int, title: String, subtitle: String? = null): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val iconBox = FrameLayout(this).apply {
+            background = shapeBg(
+                this@MainActivity,
+                withAlpha(color(R.color.flow_cyan), 0.12f),
+                10,
+                withAlpha(color(R.color.flow_cyan), 0.30f),
+                1
+            )
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+        }
+        iconBox.addView(
+            ImageView(this).apply {
+                setImageResource(iconRes)
+                setColorFilter(color(R.color.flow_cyan))
+                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+            }
+        )
+        row.addView(iconBox)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(10)
+            }
+        }
+        col.addView(makeText(title, 15f, color(R.color.flow_text), bold = true))
+        if (subtitle != null) {
+            col.addView(
+                makeText(subtitle, 11f, color(R.color.flow_text_muted)).apply {
+                    setPadding(0, dp(2), 0, 0)
+                }
+            )
+        }
+        row.addView(col)
+        return row
+    }
+
+    private fun buildHeader(): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.ic_logo_mark)
+            background = shapeBg(
+                this@MainActivity,
+                withAlpha(color(R.color.flow_cyan), 0.10f),
+                14,
+                withAlpha(color(R.color.flow_cyan), 0.45f),
+                1
+            )
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+        }
+        row.addView(logo)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(11)
+            }
+        }
+        col.addView(
+            makeText("LIGHT-FLOW", 20f, color(R.color.flow_text), bold = true).apply {
+                letterSpacing = 0.05f
+            }
+        )
+        col.addView(
+            makeText("SMOOTH 60Hz ENGINE", 9.5f, color(R.color.flow_cyan), bold = true).apply {
+                letterSpacing = 0.16f
+                setPadding(0, dp(3), 0, 0)
+            }
+        )
+        row.addView(col)
+        statusPill = makeText("", 11f, color(R.color.flow_text), bold = true).apply {
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener { onStatusPillClick() }
+        }
+        row.addView(statusPill)
+        return row
+    }
+
+    private fun deviceSummary(): String {
+        val model = when (Build.MODEL) {
+            "CPH2139" -> "OPPO A53 (CPH2139)"
+            else -> "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
+        }
+        val soc = if (Build.VERSION.SDK_INT >= 31 && Build.SOC_MODEL.isNotBlank()) " · ${Build.SOC_MODEL}" else ""
+        return "$model · Android ${Build.VERSION.RELEASE} · ${Runtime.getRuntime().availableProcessors()} core$soc"
+    }
+
+    private fun buildHero(): View {
+        heroCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(14) }
+            background = ripple(
+                gradientBg(
+                    this@MainActivity,
+                    intArrayOf(
+                        color(R.color.flow_hero_start),
+                        color(R.color.flow_hero_mid),
+                        color(R.color.flow_hero_end)
+                    ),
+                    24,
+                    strokeColor = withAlpha(color(R.color.flow_cyan_soft), 0.45f),
+                    strokeDp = 1
+                ),
+                Color.argb(60, 255, 255, 255)
+            )
+            setOnClickListener { onHeroClick() }
+        }
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val boltBox = FrameLayout(this).apply {
+            background = shapeBg(this@MainActivity, Color.argb(52, 255, 255, 255), 50)
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+        }
+        boltBox.addView(
+            ImageView(this).apply {
+                setImageResource(R.drawable.ic_bolt)
+                setColorFilter(Color.WHITE)
+                layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
+            }
+        )
+        top.addView(boltBox)
+        top.addView(
+            makeText("SMOOTH 60", 24f, Color.WHITE, bold = true).apply {
+                letterSpacing = 0.04f
+                setPadding(dp(11), 0, 0, 0)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+        )
+        val tag = makeText("1 TAP", 9.5f, Color.WHITE, bold = true).apply {
+            letterSpacing = 0.12f
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            background = shapeBg(
+                this@MainActivity,
+                Color.argb(46, 255, 255, 255),
+                50,
+                Color.argb(80, 255, 255, 255),
+                1
+            )
+        }
+        top.addView(tag)
+        heroCard.addView(top)
+        heroSubtitle = makeText(heroSubtitleDefault, 12.5f, Color.argb(235, 255, 255, 255)).apply {
+            setPadding(0, dp(12), 0, 0)
+        }
+        heroCard.addView(heroSubtitle)
+        heroMeta = makeText("", 10.5f, Color.argb(190, 255, 255, 255)).apply {
+            setPadding(0, dp(9), 0, 0)
+        }
+        heroCard.addView(heroMeta)
+        return heroCard
+    }
+
+    private inner class StatCell(val root: LinearLayout, val value: TextView, val sub: TextView)
+
+    private fun statCell(label: String): StatCell {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(11), dp(10), dp(11), dp(10))
+            background = shapeBg(this@MainActivity, color(R.color.flow_cell), 14, color(R.color.flow_border), 1)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        root.addView(
+            makeText(label, 9.5f, color(R.color.flow_text_muted), bold = true).apply {
+                letterSpacing = 0.06f
+            }
+        )
+        val value = makeText("—", 17f, color(R.color.flow_text), bold = true).apply {
+            setPadding(0, dp(5), 0, 0)
+        }
+        val sub = makeText("", 10f, color(R.color.flow_text_muted)).apply {
+            setPadding(0, dp(2), 0, 0)
+        }
+        root.addView(value)
+        root.addView(sub)
+        return StatCell(root, value, sub)
+    }
+
+    private fun buildStatusCard(): View {
+        val card = card()
+        card.addView(sectionHeader(R.drawable.ic_shield, "Ringkasan Kondisi", "Live dari HP & Shizuku"))
+        val row1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        val c1 = statCell("REFRESH")
+        val c2 = statCell("SUHU BATERAI")
+        row1.addView(c1.root)
+        row1.addView(space(dp(10)))
+        row1.addView(c2.root)
+        val row2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        val c3 = statCell("RAM BEBAS")
+        val c4 = statCell("GAME AKTIF")
+        row2.addView(c3.root)
+        row2.addView(space(dp(10)))
+        row2.addView(c4.root)
+        card.addView(row1)
+        card.addView(row2)
+        statRefreshValue = c1.value
+        statRefreshSub = c1.sub
+        statTempValue = c2.value
+        statTempSub = c2.sub
+        statRamValue = c3.value
+        statRamSub = c3.sub
+        statGameValue = c4.value
+        statGameSub = c4.sub
+        sysStateText = makeText("Baca status sistem…", 11.5f, color(R.color.flow_text_dim)).apply {
+            setPadding(0, dp(12), 0, 0)
+        }
+        card.addView(sysStateText)
+        return card
+    }
+
+    private fun buildRefreshCard(): View {
+        val card = card()
+        card.addView(sectionHeader(R.drawable.ic_speed, "Refresh Rate", "Kunci target Hz layar lewat Shizuku"))
+        card.addView(
+            makeText(
+                "Pilih target refresh rate. Di layar 60Hz, 60Hz biasanya paling stabil buat game 60fps.",
+                12f,
+                color(R.color.flow_text_dim)
+            ).apply { setPadding(0, dp(11), 0, 0) }
+        )
+        val hsv = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(11) }
+        }
+        refreshChipsHost = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        hsv.addView(
+            refreshChipsHost,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        card.addView(hsv)
+        refreshNote = makeText("", 11.5f, color(R.color.flow_text_muted)).apply {
+            setPadding(0, dp(10), 0, 0)
+        }
+        card.addView(refreshNote)
+        card.addView(
+            makeText("Buka setelan layar ›", 12f, color(R.color.flow_cyan), bold = true).apply {
+                setPadding(0, dp(10), 0, 0)
+                setOnClickListener {
+                    try {
+                        startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))
+                    } catch (t: Throwable) {
+                        toast("Nggak bisa buka setelan layar")
+                    }
+                }
+            }
+        )
+        return card
+    }
+
+    private fun buildGamesCard(): View {
+        val card = card()
+        card.addView(sectionHeader(R.drawable.ic_game, "Game Boost", "Game Mode • OS Downscale • AOT compile"))
+        card.addView(
+            makeText(
+                "Game yang dicentang bakal dapat Game Mode performance, FPS override 60 (kalau didukung), prioritas aktif, dan doze whitelist waktu SMOOTH 60 ditekan.",
+                12f,
+                color(R.color.flow_text_dim)
+            ).apply { setPadding(0, dp(11), 0, 0) }
+        )
+        capsText = makeText("Aktifkan Shizuku buat cek dukungan cmd game.", 11f, color(R.color.flow_cyan_soft)).apply {
+            setPadding(0, dp(8), 0, 0)
+        }
+        card.addView(capsText)
+        gamesHost = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        card.addView(gamesHost)
+        card.addView(
+            makeText("+ Tambah game manual", 12f, color(R.color.flow_cyan), bold = true).apply {
+                setPadding(0, dp(6), 0, dp(2))
+                setOnClickListener { showAddGameDialog() }
+            }
+        )
+        card.addView(
+            makeText("OS Downscale (cmd game)", 12.5f, color(R.color.flow_text), bold = true).apply {
+                setPadding(0, dp(14), 0, 0)
+            }
+        )
+        card.addView(
+            makeText(
+                "Numpuk di atas downscale internal game. Makin kecil = makin ringan & makin blur.",
+                11f,
+                color(R.color.flow_text_muted)
+            ).apply { setPadding(0, dp(4), 0, 0) }
+        )
+        val ds = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(9) }
+        }
+        downscaleHost = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        ds.addView(
+            downscaleHost,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        card.addView(ds)
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(14) }
+        }
+        val b1 = outlineButton("Terapkan Game Mode", R.drawable.ic_bolt) { onGameModeClick() }
+        val b2 = outlineButton("Compile AOT", R.drawable.ic_code) { onCompileClick() }
+        btnRow.addView(
+            b1,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+        )
+        btnRow.addView(b2, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        card.addView(btnRow)
+        return card
+    }
+
+    private fun outlineButton(label: String, iconRes: Int, onClick: () -> Unit): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(11), dp(10), dp(11))
+            background = ripple(
+                shapeBg(this@MainActivity, color(R.color.flow_cell), 14, color(R.color.flow_border_glow), 1),
+                withAlpha(color(R.color.flow_cyan), 0.18f)
+            )
+            addView(
+                ImageView(this@MainActivity).apply {
+                    setImageResource(iconRes)
+                    setColorFilter(color(R.color.flow_cyan))
+                    layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(6) }
+                }
+            )
+            addView(makeText(label, 12f, color(R.color.flow_text), bold = true))
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun buildTuneCard(): View {
+        val card = card()
+        card.addView(sectionHeader(R.drawable.ic_tune, "Fine Tuning", "Toggle langsung diterapkan via Shizuku"))
+        addSwitchRow(card, "anim_fast", "Animasi cepat 0.5x", "Transisi UI kerasa lebih ngebut.")
+        addSwitchRow(card, "blur_off", "Matikan blur jendela", "Ngurangi beban GPU buat efek blur.")
+        addSwitchRow(card, "scan_off", "Kurangi scan Wi-Fi/Bluetooth", "Scan latar sering bikin ping naik-turun waktu main online.")
+        addSwitchRow(card, "fixed_perf", "Fixed Performance Mode", fixedPerfDesc, last = true)
+        return card
+    }
+
+    private fun addSwitchRow(card: LinearLayout, key: String, title: String, subtitle: String, last: Boolean = false) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, dp(12))
+        }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        col.addView(makeText(title, 13.5f, color(R.color.flow_text), bold = true))
+        val sub = makeText(subtitle, 11f, color(R.color.flow_text_muted)).apply {
+            setPadding(0, dp(3), dp(10), 0)
+        }
+        col.addView(sub)
+        row.addView(col)
+        val sw = styledSwitch(false)
+        sw.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressSwitch) return@setOnCheckedChangeListener
+            onToggle(key, isChecked)
+        }
+        row.addView(sw)
+        row.setOnClickListener { if (sw.isEnabled) sw.toggle() }
+        switches[key] = sw
+        switchRows[key] = row
+        if (key == "fixed_perf") fixedPerfSub = sub
+        card.addView(row)
+        if (!last) {
+            card.addView(
+                View(this).apply {
+                    setBackgroundColor(withAlpha(color(R.color.flow_border), 0.6f))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+                }
+            )
+        }
+    }
+
+    private fun buildTipsCard(): View {
+        val card = card()
+        card.addView(sectionHeader(R.drawable.ic_tips, "Tips CODM Anti-Patah", "Khusus OPPO A53 / ColorOS 12.1 & HP sekelas"))
+        val tips = listOf(
+            "Di CODM: Graphics Quality Low/Smooth, Frame Rate High/60, matikan Depth of Field, Bloom, Shadow, dan Anti-Aliasing.",
+            "Downscale 60% udah bantu; kalau masih patah, coba turunin lagi ke level paling ringan atau pakai OS Downscale 0.8x–0.7x di atas.",
+            "Main di ruangan sejuk / dekat kipas dan jangan sambil ngecas. Kalau suhu baterai 40°C+, HP bakal throttle dan FPS drop.",
+            "Tutup chat/aplikasi lain sebelum main, dan pastikan Wi-Fi stabil — sinyal naik-turun bikin gerakan rubber-band, bukan FPS drop.",
+            "Fixed Performance Mode bikin panas lebih cepat di Snapdragon 460, jadi default-nya off. Nyalain cuma kalau HP adem dan lagi butuh dorongan ekstra."
+        )
+        for (t in tips) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(10), 0, 0)
+            }
+            row.addView(makeText("•", 12f, color(R.color.flow_cyan), bold = true).apply { setPadding(0, 0, dp(8), 0) })
+            row.addView(
+                makeText(t, 12f, color(R.color.flow_text_dim)),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            card.addView(row)
+        }
+        val note = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            background = shapeBg(
+                this@MainActivity,
+                withAlpha(color(R.color.flow_amber), 0.08f),
+                12,
+                withAlpha(color(R.color.flow_amber), 0.35f),
+                1
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(13) }
+        }
+        note.addView(makeText("Catatan jujur", 11.5f, color(R.color.flow_amber), bold = true))
+        note.addView(
+            makeText(
+                "OPPO A53 (Snapdragon 460, RAM 4/6 GB) emang bukan kelas 60fps stabil buat CODM. Shizuku nggak bisa ubah governor CPU/GPU kayak root. LIGHT-Flow bantu kurangi stutter: frame pacing, RAM, Game Mode, blur, animasi, dan downscale OS. Hasil tiap HP bisa beda.",
+                11.5f,
+                color(R.color.flow_text_dim)
+            ).apply { setPadding(0, dp(5), 0, 0) }
+        )
+        card.addView(note)
+        return card
+    }
+
+    private fun buildLastCard(): View {
+        val card = card()
+        card.addView(sectionHeader(R.drawable.ic_code, "Aktivitas Terakhir", "Log hasil perintah Shizuku"))
+        lastTitle = makeText("Belum ada aktivitas", 13.5f, color(R.color.flow_text), bold = true).apply {
+            setPadding(0, dp(12), 0, 0)
+        }
+        lastMeta = makeText("Tekan SMOOTH 60 buat mulai.", 11.5f, color(R.color.flow_text_muted)).apply {
+            setPadding(0, dp(4), 0, 0)
+        }
+        lastDetailBtn = makeText("Lihat detail perintah ›", 12f, color(R.color.flow_cyan), bold = true).apply {
+            setPadding(0, dp(10), 0, 0)
+            visibility = View.GONE
+        }
+        card.addView(lastTitle)
+        card.addView(lastMeta)
+        card.addView(lastDetailBtn)
+        return card
+    }
+
+    private fun buildRestoreButton(): View {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            background = ripple(
+                shapeBg(
+                    this@MainActivity,
+                    withAlpha(color(R.color.flow_red), 0.08f),
+                    16,
+                    withAlpha(color(R.color.flow_red), 0.45f),
+                    1
+                ),
+                withAlpha(color(R.color.flow_red), 0.22f)
+            )
+            addView(
+                ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_restore)
+                    setColorFilter(color(R.color.flow_red))
+                    layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(8) }
+                }
+            )
+            addView(makeText("Restore Defaults", 13.5f, color(R.color.flow_red), bold = true))
+            setOnClickListener { onRestoreClick() }
+        }
+    }
+
+    // ---------------------------------------------------------------- rendering
+
+    private fun refreshStatusPill() {
+        val ping = Shell.ping()
+        val granted = Shell.granted()
+        when {
+            granted -> stylePill(
+                if (Shell.isRoot()) "● Shizuku root" else "● Shizuku siap",
+                color(R.color.flow_green_soft),
+                withAlpha(color(R.color.flow_green), 0.14f),
+                withAlpha(color(R.color.flow_green), 0.45f)
+            )
+            ping -> stylePill(
+                "● Minta izin",
+                color(R.color.flow_amber),
+                withAlpha(color(R.color.flow_amber), 0.14f),
+                withAlpha(color(R.color.flow_amber), 0.45f)
+            )
+            else -> stylePill(
+                "● Shizuku off",
+                color(R.color.flow_red),
+                withAlpha(color(R.color.flow_red), 0.14f),
+                withAlpha(color(R.color.flow_red), 0.45f)
+            )
+        }
+    }
+
+    private fun stylePill(text: String, fg: Int, bg: Int, stroke: Int) {
+        statusPill.text = text
+        statusPill.setTextColor(fg)
+        statusPill.background = ripple(shapeBg(this, bg, 50, stroke, 1), withAlpha(fg, 0.25f))
+    }
+
+    private fun syncControls() {
+        suppressSwitch = true
+        switches["anim_fast"]?.isChecked = prefs.animFast
+        switches["blur_off"]?.isChecked = prefs.blurOff
+        switches["scan_off"]?.isChecked = prefs.scanOff
+        switches["fixed_perf"]?.isChecked = prefs.fixedPerf
+        suppressSwitch = false
+        applyFixedPerfAvailability()
+        renderRefreshChips()
+        renderDownscaleChips()
+        updateHeroMeta()
+        updateGameCountCell()
+    }
+
+    private fun applyFixedPerfAvailability() {
+        if (!::fixedPerfSub.isInitialized) return
+        val known = Shell.granted() && lastState != null
+        val supported = if (known) lastState!!.fixedPerfSupported else true
+        val sw = switches["fixed_perf"] ?: return
+        sw.isEnabled = supported
+        sw.alpha = if (supported) 1f else 0.4f
+        switchRows["fixed_perf"]?.alpha = if (supported) 1f else 0.55f
+        fixedPerfSub.text = if (known && !supported) "Nggak didukung ROM ini." else fixedPerfDesc
+    }
+
+    private fun renderRefreshChips() {
+        refreshChipsHost.removeAllViews()
+        val target = prefs.refreshTarget
+        val list = ArrayList<Int>()
+        list.add(0)
+        val base = if (lastModes.isNotEmpty()) lastModes else listOf(60, 90, 120)
+        for (hz in base) if (!list.contains(hz)) list.add(hz)
+        if (target > 0 && !list.contains(target)) list.add(target)
+        for (hz in list) {
+            val tv = chipView(if (hz == 0) "Auto" else "${hz}Hz", hz == target) { onRefreshChip(hz) }
+            refreshChipsHost.addView(
+                tv,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(8) }
+            )
+        }
+    }
+
+    private fun renderDownscaleChips() {
+        downscaleHost.removeAllViews()
+        val sel = prefs.gameDownscale
+        for (p in FlowEngine.DOWNSCALE_OPTIONS) {
+            val label = if (p == 0) "Off" else String.format(Locale.US, "%.1fx", p / 100.0)
+            val tv = chipView(label, p == sel) { onDownscaleChip(p) }
+            downscaleHost.addView(
+                tv,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(8) }
+            )
+        }
+    }
+
+    private fun renderGames() {
+        gamesHost.removeAllViews()
+        val installed = Games.installedGames(this, prefs.customGames)
+        if (installed.isEmpty()) {
+            gamesHost.addView(
+                makeText(
+                    "Belum ada game terdeteksi di HP ini. Tap \"Tambah game manual\" buat masukin package name game.",
+                    12f,
+                    color(R.color.flow_text_muted)
+                ).apply { setPadding(0, dp(10), 0, dp(4)) }
+            )
+            updateGameCountCell()
+            return
+        }
+        val enabledSet = prefs.enabledGames()
+        for (g in installed) {
+            val checked = enabledSet == null || enabledSet.contains(g.pkg)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(8), 0, dp(8))
+            }
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            col.addView(makeText(g.name, 13.5f, color(R.color.flow_text), bold = true))
+            val sub = if (g.tag.isNotBlank()) "${g.pkg} · ${g.tag}" else g.pkg
+            col.addView(
+                makeText(sub, 10.5f, color(R.color.flow_text_muted)).apply {
+                    setPadding(0, dp(2), 0, 0)
+                }
+            )
+            row.addView(col)
+            val sw = styledSwitch(checked)
+            sw.setOnCheckedChangeListener { _, isChecked ->
+                if (suppressSwitch) return@setOnCheckedChangeListener
+                setGameEnabled(g.pkg, isChecked)
+            }
+            row.addView(sw)
+            row.setOnClickListener { sw.toggle() }
+            gamesHost.addView(row)
+            gamesHost.addView(
+                View(this).apply {
+                    setBackgroundColor(withAlpha(color(R.color.flow_border), 0.45f))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+                }
+            )
+        }
+        updateGameCountCell()
+    }
+
+    private fun updateHeroMeta() {
+        if (!::heroMeta.isInitialized) return
+        val parts = ArrayList<String>()
+        parts.add(if (prefs.refreshTarget > 0) "Target ${prefs.refreshTarget}Hz" else "Refresh Auto")
+        parts.add(if (prefs.animFast) "Animasi 0.5x" else "Animasi normal")
+        parts.add(if (prefs.blurOff) "Blur OFF" else "Blur ON")
+        parts.add(if (prefs.scanOff) "Scan OFF" else "Scan ON")
+        if (prefs.fixedPerf) parts.add("Fixed perf ON")
+        if (prefs.gameDownscale > 0) {
+            parts.add("OS downscale " + String.format(Locale.US, "%.1fx", prefs.gameDownscale / 100.0))
+        }
+        val n = selectedGames().size
+        parts.add(if (n > 0) "$n game" else "0 game")
+        heroMeta.text = parts.joinToString(" · ")
+    }
+
+    private fun updateGameCountCell() {
+        if (!::statGameValue.isInitialized) return
+        val n = selectedGames().size
+        statGameValue.text = n.toString()
+        statGameSub.text = if (n == 0) "belum ada terpilih" else "game terpilih"
+    }
+
+    private fun selectedGames(): List<GameInfo> {
+        val installed = Games.installedGames(this, prefs.customGames)
+        val enabled = prefs.enabledGames() ?: return installed
+        return installed.filter { enabled.contains(it.pkg) }
+    }
+
+    private fun setGameEnabled(pkg: String, enabled: Boolean) {
+        val installed = Games.installedGames(this, prefs.customGames).map { it.pkg }
+        val current = prefs.enabledGames()?.toMutableSet() ?: installed.toMutableSet()
+        if (enabled) current.add(pkg) else current.remove(pkg)
+        prefs.saveEnabledGames(current)
+        updateGameCountCell()
+        updateHeroMeta()
+    }
+
+    private fun updateLastCard() {
+        val body = prefs.lastBody
+        if (prefs.lastTime == 0L || prefs.lastTitle.isBlank()) {
+            lastTitle.text = "Belum ada aktivitas"
+            lastMeta.text = "Tekan SMOOTH 60 buat mulai."
+            lastMeta.setTextColor(color(R.color.flow_text_muted))
+            lastDetailBtn.visibility = View.GONE
+            return
+        }
+        lastTitle.text = prefs.lastTitle
+        val time = SimpleDateFormat("dd MMM yyyy · HH:mm", Locale("id", "ID")).format(Date(prefs.lastTime))
+        lastMeta.text = "$time · ${prefs.lastOk} berhasil, ${prefs.lastFail} gagal, ${prefs.lastSkipped} dilewati"
+        lastMeta.setTextColor(if (prefs.lastFail > 0) color(R.color.flow_amber) else color(R.color.flow_text_dim))
+        lastDetailBtn.visibility = if (body.isBlank()) View.GONE else View.VISIBLE
+        lastDetailBtn.setOnClickListener { showTextDialog(prefs.lastTitle, body) }
+    }
+
+    // ---------------------------------------------------------------- status refresh
+
+    private fun refreshStatusAsync() {
+        refreshStatusPill()
+        val granted = Shell.granted()
+        if (!granted) {
+            capsText.text = "Aktifkan Shizuku buat cek dukungan cmd game."
+            sysStateText.text = "Aktifkan Shizuku buat baca status sistem."
+            if (lastState != null) {
+                lastState = null
+                applyFixedPerfAvailability()
+                syncControls()
+            }
+        }
+        executor.execute {
+            val state = FlowEngine.readState(applicationContext)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                applyState(state)
+            }
+        }
+    }
+
+    private fun applyState(state: DeviceState) {
+        lastState = state
+        lastModes = state.modes
+
+        val temp = state.batteryTempC
+        if (temp != null) {
+            statTempValue.text = String.format(Locale.US, "%.0f°C", temp)
+            statTempValue.setTextColor(
+                when {
+                    temp >= 42f -> color(R.color.flow_red)
+                    temp >= 38f -> color(R.color.flow_amber)
+                    else -> color(R.color.flow_text)
+                }
+            )
+        } else {
+            statTempValue.text = "—"
+            statTempValue.setTextColor(color(R.color.flow_text))
+        }
+        statTempSub.text = state.batteryLevel?.let { "Baterai $it%" } ?: "Baterai —"
+
+        statRamValue.text = formatRam(state.freeRamMb)
+        statRamSub.text = "dari " + formatRam(state.totalRamMb)
+
+        val peak = state.settings["system|peak_refresh_rate"]?.toFloatOrNull()?.toInt()
+        val active = state.activeHz
+        when {
+            active != null -> {
+                statRefreshValue.text = "${active}Hz"
+                statRefreshSub.text = "Aktif"
+            }
+            peak != null && peak > 0 -> {
+                statRefreshValue.text = "${peak}Hz"
+                statRefreshSub.text = "Target (setting)"
+            }
+            prefs.refreshTarget > 0 -> {
+                statRefreshValue.text = "${prefs.refreshTarget}Hz"
+                statRefreshSub.text = "Target"
+            }
+            else -> {
+                statRefreshValue.text = "Auto"
+                statRefreshSub.text = "Bebas"
+            }
+        }
+
+        updateGameCountCell()
+
+        val granted = Shell.granted()
+        val s = state.settings
+        if (s.isEmpty()) {
+            sysStateText.text = "Aktifkan Shizuku buat baca status sistem."
+        } else {
+            val parts = ArrayList<String>()
+            val anim = s["global|animator_duration_scale"]?.takeIf { it.isNotBlank() && it != "null" }
+                ?: s["global|window_animation_scale"]?.takeIf { it.isNotBlank() && it != "null" }
+            if (!anim.isNullOrBlank()) parts.add("Animasi ${anim}x")
+            s["global|disable_window_blur"]?.let {
+                if (it == "1") parts.add("Blur OFF") else if (it == "0") parts.add("Blur ON")
+            }
+            s["global|low_power"]?.let {
+                if (it == "1") parts.add("Hemat baterai ON") else if (it == "0") parts.add("Hemat baterai OFF")
+            }
+            s["global|wifi_scan_always_enabled"]?.let {
+                if (it == "0") parts.add("Scan Wi-Fi OFF")
+            }
+            sysStateText.text = if (parts.isEmpty()) "Status sistem: default." else parts.joinToString(" · ")
+        }
+
+        capsText.text = when {
+            !granted -> "Aktifkan Shizuku buat cek dukungan cmd game."
+            state.gameCaps.isEmpty() -> "cmd game nggak tersedia di ROM ini."
+            else -> "Dukungan cmd game: " + listOf("mode", "fps", "downscale").joinToString(" · ") { k ->
+                "$k ${if (state.gameCaps.contains(k)) "✓" else "✗"}"
+            }
+        }
+
+        val modes = state.modes
+        refreshNote.text = when {
+            !granted -> "Aktifkan Shizuku buat deteksi mode layar otomatis."
+            modes.isEmpty() -> "Mode layar nggak kebaca otomatis — pilih target manual."
+            modes.max() <= 60 -> "Layar terdeteksi ${modes.joinToString(" / ")}Hz (maksimal ${modes.max()}Hz — udah mentok). Kunci 60Hz nggak ngubah apa-apa di HP ini."
+            else -> "Mode layar didukung: ${modes.joinToString(" / ")}Hz."
+        }
+
+        renderRefreshChips()
+        applyFixedPerfAvailability()
+        updateHeroMeta()
+    }
+
+    private fun formatRam(mb: Long): String =
+        if (mb >= 1024L) String.format(Locale.US, "%.1f GB", mb / 1024f) else "$mb MB"
+
+    // ---------------------------------------------------------------- actions
+
+    private fun runWithPermission(action: () -> Unit) {
+        if (Shell.granted()) {
+            action()
+            return
+        }
+        pendingAction = action
+        if (!Shell.ping()) {
+            syncControls()
+            showShizukuDialog()
+            return
+        }
+        try {
+            Shizuku.requestPermission(REQ_SHIZUKU)
+            toast("Setujui permintaan izin Shizuku…")
+        } catch (t: Throwable) {
+            pendingAction = null
+            toast("Gagal minta izin: ${t.message}")
+        }
+        syncControls()
+    }
+
+    private fun onStatusPillClick() {
+        when {
+            Shell.granted() -> {
+                toast(if (Shell.isRoot()) "Shizuku aktif (root)" else "Shizuku aktif (ADB shell · uid 2000)")
+                refreshStatusAsync()
+            }
+            Shell.ping() -> runWithPermission { refreshStatusAsync() }
+            else -> showShizukuDialog()
+        }
+    }
+
+    private fun onHeroClick() {
+        if (busy) {
+            toast("Masih ada proses jalan, tunggu sebentar…")
+            return
+        }
+        runWithPermission { doHero() }
+    }
+
+    private fun doHero() {
+        val games = selectedGames()
+        runReport("SMOOTH 60", true) { prog -> FlowEngine.applySmooth(applicationContext, games, prog) }
+    }
+
+    private fun onRefreshChip(hz: Int) {
+        if (busy) {
+            toast("Masih ada proses jalan, tunggu sebentar…")
+            return
+        }
+        runWithPermission {
+            val title = if (hz == 0) "Refresh rate: Auto" else "Refresh rate: ${hz}Hz"
+            runReport(title, false) { prog -> FlowEngine.setRefresh(applicationContext, hz, prog) }
+        }
+    }
+
+    private fun onDownscaleChip(percent: Int) {
+        if (busy) {
+            toast("Masih ada proses jalan, tunggu sebentar…")
+            return
+        }
+        runWithPermission {
+            val games = selectedGames()
+            val title = if (percent == 0) "OS Downscale: Off" else "OS Downscale: " + String.format(Locale.US, "%.1fx", percent / 100.0)
+            runReport(title, false) { prog -> FlowEngine.setGameDownscale(applicationContext, games, percent, prog) }
+        }
+    }
+
+    private fun onToggle(key: String, checked: Boolean) {
+        if (busy) {
+            toast("Masih ada proses jalan, tunggu sebentar…")
+            syncControls()
+            return
+        }
+        runWithPermission {
+            runReport(toggleTitle(key, checked), false) { prog ->
+                FlowEngine.applyToggle(applicationContext, key, checked, prog)
+            }
+        }
+    }
+
+    private fun toggleTitle(key: String, on: Boolean): String = when (key) {
+        "anim_fast" -> "Animasi cepat ${if (on) "ON" else "OFF"}"
+        "blur_off" -> "Blur jendela ${if (on) "OFF" else "ON"}"
+        "scan_off" -> "Scan Wi-Fi/Bluetooth ${if (on) "OFF" else "ON"}"
+        "fixed_perf" -> "Fixed Performance Mode ${if (on) "ON" else "OFF"}"
+        else -> "Fine tune"
+    }
+
+    private fun onGameModeClick() {
+        if (busy) {
+            toast("Masih ada proses jalan, tunggu sebentar…")
+            return
+        }
+        runWithPermission {
+            val games = selectedGames()
+            if (games.isEmpty()) {
+                toast("Belum ada game terpilih / terpasang")
+                return@runWithPermission
+            }
+            runReport("Game Mode", true) { prog -> FlowEngine.applyGameMode(applicationContext, games, prog) }
+        }
+    }
+
+    private fun onCompileClick() {
+        if (busy) {
+            toast("Masih ada proses jalan, tunggu sebentar…")
+            return
+        }
+        runWithPermission {
+            val games = selectedGames()
+            if (games.isEmpty()) {
+                toast("Belum ada game terpilih / terpasang")
+                return@runWithPermission
+            }
+            val names = games.joinToString(", ") { it.name }
+            val d = AlertDialog.Builder(this)
+                .setTitle("Compile AOT game?")
+                .setMessage("Dexopt AOT (speed) buat: $names.\n\nBisa makan waktu 1–3 menit per game dan HP bakal agak berat. Jangan tutup app selama proses.")
+                .setPositiveButton("Mulai") { _, _ ->
+                    runReport("Compile AOT", true) { prog -> FlowEngine.compileGames(applicationContext, games, prog) }
+                }
+                .setNegativeButton("Batal", null)
+                .create()
+            d.show()
+            styleDialog(d)
+        }
+    }
+
+    private fun onRestoreClick() {
+        if (busy) {
+            toast("Masih ada proses jalan, tunggu sebentar…")
+            return
+        }
+        runWithPermission {
+            val d = AlertDialog.Builder(this)
+                .setTitle("Restore Defaults?")
+                .setMessage("Setelan yang diubah LIGHT-Flow (refresh rate, animasi, blur, scan, game mode, OS downscale, doze whitelist, fixed performance) dikembalikan ke kondisi sebelum app ini mengubahnya.")
+                .setPositiveButton("Restore") { _, _ ->
+                    val games = selectedGames()
+                    runReport("Restore Defaults", true) { prog -> FlowEngine.restoreDefaults(applicationContext, games, prog) }
+                }
+                .setNegativeButton("Batal", null)
+                .create()
+            d.show()
+            styleDialog(d)
+        }
+    }
+
+    private fun runReport(title: String, dialogMode: Boolean, task: (onProgress: (String) -> Unit) -> RunReport) {
+        if (busy) {
+            toast("Masih ada proses jalan, tunggu sebentar…")
+            return
+        }
+        busy = true
+        heroCard.alpha = 0.82f
+        heroCard.isEnabled = false
+        heroSubtitle.text = "Menyiapkan perintah…"
+        executor.execute {
+            val report = try {
+                task { msg ->
+                    runOnUiThread {
+                        if (busy) heroSubtitle.text = "Memproses: $msg"
+                    }
+                }
+            } catch (t: Throwable) {
+                RunReport(title, listOf(CmdResult("Error", "-", false, t.message ?: t.javaClass.simpleName)))
+            }
+            saveLast(report)
+            runOnUiThread {
+                busy = false
+                heroCard.alpha = 1f
+                heroCard.isEnabled = true
+                heroSubtitle.text = heroSubtitleDefault
+                syncControls()
+                updateLastCard()
+                if (dialogMode || report.failCount > 0) {
+                    showResultDialog(report)
+                } else {
+                    toast(summaryLine(report))
+                }
+                refreshStatusAsync()
+            }
+        }
+    }
+
+    private fun summaryLine(r: RunReport): String {
+        val parts = ArrayList<String>()
+        parts.add("${r.okCount} berhasil")
+        if (r.failCount > 0) parts.add("${r.failCount} gagal")
+        if (r.skippedCount > 0) parts.add("${r.skippedCount} dilewati")
+        return r.title + " · " + parts.joinToString(", ")
+    }
+
+    private fun saveLast(report: RunReport) {
+        val p = Prefs(applicationContext)
+        p.lastTitle = report.title
+        p.lastBody = plainReportBody(report)
+        p.lastOk = report.okCount
+        p.lastFail = report.failCount
+        p.lastSkipped = report.skippedCount
+        p.lastTime = System.currentTimeMillis()
+    }
+
+    private fun plainReportBody(report: RunReport): String {
+        val sb = StringBuilder()
+        for (r in report.results) {
+            val mark = when {
+                r.skipped -> "[–]"
+                r.ok -> "[✓]"
+                else -> "[✗]"
+            }
+            sb.append(mark).append(' ').append(r.label).append('\n')
+            sb.append("    $ ").append(r.cmd).append('\n')
+            sb.append("    ").append(r.output).append('\n')
+        }
+        if (sb.isEmpty()) sb.append("Tidak ada perintah yang dijalankan.")
+        return sb.toString().trim()
+    }
+
+    private fun formatReport(report: RunReport): CharSequence {
+        val sb = SpannableStringBuilder()
+        if (report.results.isEmpty()) {
+            sb.append("Tidak ada perintah yang dijalankan.")
+            return sb
+        }
+        for ((idx, r) in report.results.withIndex()) {
+            val mark: String
+            val markColor: Int
+            when {
+                r.skipped -> {
+                    mark = "–"
+                    markColor = color(R.color.flow_amber)
+                }
+                r.ok -> {
+                    mark = "✓"
+                    markColor = color(R.color.flow_green_soft)
+                }
+                else -> {
+                    mark = "✗"
+                    markColor = color(R.color.flow_red)
+                }
+            }
+            appendSpan(sb, "$mark ${r.label}\n", markColor, bold = true)
+            appendSpan(sb, "  $ ${r.cmd}\n", color(R.color.flow_text_muted), small = true)
+            appendSpan(
+                sb,
+                "  ${r.output}\n",
+                if (r.ok && !r.skipped) color(R.color.flow_text_dim) else markColor,
+                small = true
+            )
+            if (idx != report.results.lastIndex) sb.append("\n")
+        }
+        return sb
+    }
+
+    private fun appendSpan(
+        sb: SpannableStringBuilder,
+        text: String,
+        fg: Int,
+        bold: Boolean = false,
+        small: Boolean = false
+    ) {
+        val start = sb.length
+        sb.append(text)
+        val end = sb.length
+        sb.setSpan(ForegroundColorSpan(fg), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (bold) sb.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (small) sb.setSpan(RelativeSizeSpan(0.92f), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+
+    // ---------------------------------------------------------------- dialogs
+
+    private fun styleDialog(dialog: AlertDialog) {
+        val w = dialog.window ?: return
+        w.setBackgroundDrawable(shapeBg(this, color(R.color.flow_surface_high), 22, color(R.color.flow_border_glow), 1))
+        val dm = resources.displayMetrics
+        w.setLayout((dm.widthPixels * 0.92f).toInt(), WindowManager.LayoutParams.WRAP_CONTENT)
+    }
+
+    private fun showResultDialog(report: RunReport) {
+        val summary = makeText(
+            "${report.okCount} berhasil · ${report.failCount} gagal · ${report.skippedCount} dilewati",
+            11.5f,
+            color(R.color.flow_text_dim)
+        ).apply { setPadding(dp(20), dp(12), dp(20), dp(4)) }
+        val tv = TextView(this).apply {
+            text = formatReport(report)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setLineSpacing(0f, 1.18f)
+            setTextColor(color(R.color.flow_text))
+            setTextIsSelectable(true)
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        val scroll = ScrollView(this).apply {
+            addView(tv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(summary)
+        box.addView(
+            scroll,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.heightPixels * 0.48f).toInt()
+            )
+        )
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(report.title)
+            .setView(box)
+            .setPositiveButton("Tutup", null)
+            .create()
+        dialog.show()
+        styleDialog(dialog)
+    }
+
+    private fun showTextDialog(title: String, body: String) {
+        if (body.isBlank()) return
+        val tv = TextView(this).apply {
+            text = body
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextColor(color(R.color.flow_text_dim))
+            typeface = Typeface.MONOSPACE
+            setLineSpacing(0f, 1.2f)
+            setTextIsSelectable(true)
+            setPadding(dp(20), dp(10), dp(20), dp(10))
+        }
+        val scroll = ScrollView(this).apply {
+            addView(tv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        val wrap = FrameLayout(this).apply {
+            addView(
+                scroll,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    (resources.displayMetrics.heightPixels * 0.52f).toInt()
+                )
+            )
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (title.isBlank()) "Detail Perintah" else title)
+            .setView(wrap)
+            .setPositiveButton("Tutup", null)
+            .create()
+        dialog.show()
+        styleDialog(dialog)
+    }
+
+    private fun showShizukuDialog() {
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Aktifkan Shizuku dulu")
+            .setMessage(
+                "LIGHT-Flow jalanin perintah ADB lewat Shizuku, tanpa root.\n\n" +
+                    "1. Install Shizuku (Play Store / GitHub).\n" +
+                    "2. Buka Shizuku → mulai lewat Wireless Debugging (Android 11+) atau ADB.\n" +
+                    "3. Balik ke sini, tap \"Minta Izin\" lalu pilih Allow.\n\n" +
+                    "Kalau Shizuku belum jalan, tombol \"Buka Shizuku\" bakal buka app-nya (atau halaman unduh kalau belum terpasang)."
+            )
+            .setPositiveButton("Buka Shizuku") { _, _ -> openShizuku() }
+            .setNeutralButton("Minta Izin") { _, _ ->
+                if (Shell.ping()) {
+                    runWithPermission { refreshStatusAsync() }
+                } else {
+                    toast("Shizuku belum jalan. Start dulu di app Shizuku.")
+                    openShizuku()
+                }
+            }
+            .setNegativeButton("Tutup", null)
+            .create()
+        dialog.show()
+        styleDialog(dialog)
+    }
+
+    private fun openShizuku() {
+        val launch = packageManager.getLaunchIntentForPackage(PACKAGE_SHIZUKU)
+        if (launch != null) {
+            try {
+                startActivity(launch)
+                return
+            } catch (_: Throwable) {
+            }
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/RikkaApps/Shizuku/releases/latest")))
+        } catch (t: Throwable) {
+            toast("Nggak bisa buka browser: ${t.message}")
+        }
+    }
+
+    private fun showAddGameDialog() {
+        val input = EditText(this).apply {
+            hint = "com.publisher.game"
+            setHintTextColor(color(R.color.flow_text_muted))
+            setTextColor(color(R.color.flow_text))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            isSingleLine = true
+            setBackground(shapeBg(this@MainActivity, color(R.color.flow_cell), 12, color(R.color.flow_border_glow), 1))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        val wrap = FrameLayout(this).apply {
+            setPadding(dp(20), dp(8), dp(20), dp(0))
+            addView(input, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Tambah game manual")
+            .setMessage("Masukin package name game (bisa dicek di URL Play Store: id=...).")
+            .setView(wrap)
+            .setPositiveButton("Tambah", null)
+            .setNegativeButton("Batal", null)
+            .create()
+        dialog.show()
+        styleDialog(dialog)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val pkg = input.text.toString().trim()
+            if (!Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$").matches(pkg)) {
+                toast("Format package name nggak valid")
+                return@setOnClickListener
+            }
+            if (!Games.isInstalled(this, pkg)) {
+                toast("Game nggak terpasang di HP ini")
+                return@setOnClickListener
+            }
+            val custom = prefs.customGames + pkg
+            prefs.customGames = custom
+            val installed = Games.installedGames(this, prefs.customGames).map { it.pkg }
+            val enabled = prefs.enabledGames()?.toMutableSet() ?: installed.toMutableSet()
+            enabled.add(pkg)
+            prefs.saveEnabledGames(enabled)
+            dialog.dismiss()
+            renderGames()
+            updateHeroMeta()
+            toast("${Games.appLabel(this, pkg)} ditambahkan")
+        }
+    }
+
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+}
