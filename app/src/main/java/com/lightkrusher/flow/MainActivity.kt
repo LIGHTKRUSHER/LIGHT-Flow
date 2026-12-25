@@ -794,7 +794,10 @@ class MainActivity : AppCompatActivity() {
         )
         card.addView(
             makeText(
-                "Numpuk di atas downscale internal game. Makin kecil = makin ringan & makin blur.",
+                L.t(
+                    "Numpuk di atas downscale internal game. Makin kecil = makin ringan & makin pixel. 0.3x paling ekstrem (khusus Android 12+).",
+                    "Stacks on top of the game's internal downscale. Lower = lighter & more pixelated. 0.3x is the most extreme (Android 12+ only)."
+                ),
                 11f,
                 color(R.color.flow_text_muted)
             ).apply { setPadding(0, dp(4), 0, 0) }
@@ -827,6 +830,14 @@ class MainActivity : AppCompatActivity() {
         )
         btnRow.addView(b2, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         card.addView(btnRow)
+        val extreme = outlineButton("EXTREME 60 · 0.3x + Fixed Perf", R.drawable.ic_bolt) { onExtremeClick() }
+        card.addView(
+            extreme,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        )
         return card
     }
 
@@ -1106,7 +1117,7 @@ class MainActivity : AppCompatActivity() {
         downscaleHost.removeAllViews()
         val sel = prefs.gameDownscale
         for (p in FlowEngine.DOWNSCALE_OPTIONS) {
-            val label = if (p == 0) "Off" else String.format(Locale.US, "%.1fx", p / 100.0)
+            val label = if (p == 0) "Off" else FlowEngine.ratioString(p) + "x"
             val tv = chipView(label, p == sel) { onDownscaleChip(p) }
             downscaleHost.addView(
                 tv,
@@ -1185,7 +1196,7 @@ class MainActivity : AppCompatActivity() {
         parts.add(if (prefs.scanOff) "Scan OFF" else "Scan ON")
         if (prefs.fixedPerf) parts.add("Fixed perf ON")
         if (prefs.gameDownscale > 0) {
-            parts.add("OS downscale " + String.format(Locale.US, "%.1fx", prefs.gameDownscale / 100.0))
+            parts.add("OS downscale " + FlowEngine.ratioString(prefs.gameDownscale) + "x")
         }
         val n = selectedGames().size
         parts.add(
@@ -1424,7 +1435,7 @@ class MainActivity : AppCompatActivity() {
         }
         runWithPermission {
             val games = selectedGames()
-            val title = if (percent == 0) "OS Downscale: Off" else "OS Downscale: " + String.format(Locale.US, "%.1fx", percent / 100.0)
+            val title = if (percent == 0) "OS Downscale: Off" else "OS Downscale: " + FlowEngine.ratioString(percent) + "x"
             runReport(title, false) { prog -> FlowEngine.setGameDownscale(applicationContext, games, percent, prog) }
         }
     }
@@ -1457,6 +1468,38 @@ class MainActivity : AppCompatActivity() {
         )
         "fixed_perf" -> "Fixed Performance Mode ${if (on) "ON" else "OFF"}"
         else -> L.t("Fine tune", "Fine tune")
+    }
+
+    private fun onExtremeClick() {
+        if (busy) {
+            toast("Masih ada proses jalan, tunggu sebentar…")
+            return
+        }
+        runWithPermission {
+            val games = selectedGames()
+            if (games.isEmpty()) {
+                toast("Belum ada game terpilih / terpasang")
+                return@runWithPermission
+            }
+            val names = games.joinToString(", ") { it.name }
+            val d = AlertDialog.Builder(this)
+                .setTitle("EXTREME 60")
+                .setMessage(
+                    L.t(
+                        "Buat: $names\n\n• OS Downscale 0.3x (paling pixel, paling ringan GPU)\n• Fixed Performance Mode ON\n• Game Mode performance + prioritas aktif + doze whitelist\n• Animasi 0.5x, blur off, scan off, kunci layar 60Hz, bebas RAM\n\nBisa bikin HP lebih panas/boros. FPS tetap tergantung CODM & thermal HP. Lanjut?",
+                        "For: $names\n\n• OS Downscale 0.3x (most pixelated, lightest GPU load)\n• Fixed Performance Mode ON\n• Performance Game Mode + active priority + doze whitelist\n• Animations 0.5x, blur off, scan off, 60Hz lock, free RAM\n\nMight make the phone hotter / drain faster. FPS still depends on CODM & phone thermals. Continue?"
+                    )
+                )
+                .setPositiveButton(L.tr("Mulai")) { _, _ ->
+                    runReport("EXTREME 60", true) { prog ->
+                        FlowEngine.applyExtreme(applicationContext, games, prog)
+                    }
+                }
+                .setNegativeButton(L.tr("Batal"), null)
+                .create()
+            d.show()
+            styleDialog(d)
+        }
     }
 
     private fun onGameModeClick() {

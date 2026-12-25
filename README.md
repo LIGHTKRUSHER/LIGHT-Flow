@@ -4,7 +4,7 @@ APK non-root (via **Shizuku**) buat bikin HP & game lebih mulus di 60Hz/60fps. D
 
 > Non-root Android app (powered by **Shizuku**) to make your phone and games smoother at 60Hz/60fps. Tuned for OPPO A53 (CPH2139 / Snapdragon 460 / ColorOS 12.1), works on Android 7+ (API 24).
 
-📦 Download APK: [GitHub Releases](../../releases) · 📱 Package: `com.lightkrusher.flow` · Versi terbaru: **v1.0.4**
+📦 Download APK: [GitHub Releases](../../releases) · 📱 Package: `com.lightkrusher.flow` · Versi terbaru: **v1.0.5**
 
 ---
 
@@ -14,7 +14,7 @@ APK non-root (via **Shizuku**) buat bikin HP & game lebih mulus di 60Hz/60fps. D
 - **Bottom tab bar** — 4 tab: **Beranda**, **Game**, **Tuning**, **Info**.
 - **SMOOTH 60 (1 tap)** — kunci refresh rate 60Hz, animasi 0.5x, matikan blur, kurangi scan Wi-Fi/Bluetooth, matikan hemat baterai, Game Mode performance, prioritas aktif + doze whitelist, dan bebas RAM.
 - **Refresh Rate** — pilih Auto / 60 / 90 / 120Hz, menyesuaikan mode layar yang terdeteksi (`dumpsys display`).
-- **Game Boost** — deteksi game terpasang otomatis (CODM global, Garena, VNG, Warzone, CN; PUBG, MLBB, FF, dll), tambah game manual lewat package name, toggle per game, **OS Downscale** 0.9x–0.6x (`cmd game downscale`), **Terapkan Game Mode**, dan **Compile AOT** (`cmd package compile -m speed`).
+- **Game Boost** — deteksi game terpasang otomatis (CODM global, Garena, VNG, Warzone, CN; PUBG, MLBB, FF, dll), tambah game manual lewat package name, toggle per game, **OS Downscale** 0.9x–0.3x (`cmd game downscale`), **Terapkan Game Mode**, **Compile AOT** (`cmd package compile -m speed`), plus tombol **EXTREME 60** (downscale 0.3x + Fixed Performance Mode ON + Game Mode + bebas RAM sekaligus, khusus Android 12+).
 - **Fine Tuning** — toggle animasi cepat, blur off, scan Wi-Fi/Bluetooth off, dan Fixed Performance Mode (default off).
 - **Ringkasan Kondisi** — refresh rate aktif, suhu & level baterai, RAM bebas, jumlah game aktif, dan dukungan `cmd game` di ROM.
 - **Tips CODM Anti-Patah** — saran grafis & suhu buat HP kelas Snapdragon 460.
@@ -52,7 +52,7 @@ APK non-root (via **Shizuku**) buat bikin HP & game lebih mulus di 60Hz/60fps. D
 - **Bottom tab bar** — 4 tabs: **Home**, **Game**, **Tuning**, **Info**.
 - **One-tap SMOOTH 60** — locks refresh rate to 60Hz, 0.5x animations, disables window blur, reduces Wi-Fi/Bluetooth background scans, turns off battery saver, enables performance Game Mode, active standby bucket + doze whitelist, and frees RAM.
 - **Refresh Rate** — pick Auto / 60 / 90 / 120Hz based on the display modes detected (`dumpsys display`).
-- **Game Boost** — auto-detects installed games (CODM global, Garena, VNG, Warzone, CN; PUBG, MLBB, FF, etc.), add custom games by package name, per-game toggles, **OS Downscale** 0.9x–0.6x (`cmd game downscale`), **Apply Game Mode**, and **AOT Compile** (`cmd package compile -m speed`).
+- **Game Boost** — auto-detects installed games (CODM global, Garena, VNG, Warzone, CN; PUBG, MLBB, FF, etc.), add custom games by package name, per-game toggles, **OS Downscale** 0.9x–0.3x (`cmd game downscale`), **Apply Game Mode**, **AOT Compile** (`cmd package compile -m speed`), plus an **EXTREME 60** button (0.3x downscale + Fixed Performance Mode ON + Game Mode + free RAM in one tap, Android 12+ only).
 - **Fine Tuning** — direct toggles for fast animations, blur off, Wi-Fi/Bluetooth scan off, and Fixed Performance Mode (off by default).
 - **Live Summary** — active refresh rate, battery temperature & level, free RAM, active game count, and `cmd game` support on the ROM.
 - **Anti-Stutter CODM Tips** — graphics and thermal advice for Snapdragon 460-class phones.

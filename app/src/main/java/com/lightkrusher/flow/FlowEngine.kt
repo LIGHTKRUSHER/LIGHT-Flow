@@ -62,13 +62,14 @@ object FlowEngine {
             "animator_duration_scale" to tt("Animasi durasi 0.5x", "Animator duration 0.5x")
         )
 
-    val DOWNSCALE_OPTIONS = listOf(0, 90, 80, 70, 60)
+    // Android 12 `cmd game downscale` accepts 0.3..0.9 (AOSP compat downscale).
+    val DOWNSCALE_OPTIONS = listOf(0, 90, 80, 70, 60, 50, 45, 40, 35, 30)
 
     // ------------------------------------------------------------------ helpers
 
     private fun shQuote(s: String): String = "'" + s.replace("'", "'\\''") + "'"
 
-    private fun ratioString(percent: Int): String =
+    fun ratioString(percent: Int): String =
         String.format(Locale.US, "%.2f", percent / 100.0).trimEnd('0').trimEnd('.')
 
     private fun readSettings(keys: List<Pair<String, String>>): Map<String, String> {
@@ -260,6 +261,15 @@ object FlowEngine {
         results.addAll(gameSteps(games, caps, prefs.gameDownscale, onProgress))
         results.add(runStep(tt("Bebaskan RAM (kill background)", "Free RAM (kill background)"), "am kill-all", 20000L, onProgress))
         return RunReport(tt("SMOOTH 60 diterapkan", "SMOOTH 60 applied"), results)
+    }
+
+    /** Most aggressive preset: forces Fixed Performance Mode ON and downscale 0.3x. */
+    fun applyExtreme(ctx: Context, games: List<GameInfo>, onProgress: (String) -> Unit = {}): RunReport {
+        val prefs = Prefs(ctx)
+        prefs.fixedPerf = true
+        prefs.gameDownscale = 30
+        val report = applySmooth(ctx, games, onProgress)
+        return report.copy(title = tt("EXTREME 60 diterapkan", "EXTREME 60 applied"))
     }
 
     fun applyGameMode(ctx: Context, games: List<GameInfo>, onProgress: (String) -> Unit = {}): RunReport {

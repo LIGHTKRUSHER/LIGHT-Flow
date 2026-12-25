@@ -95,7 +95,7 @@ jobs:
             ### Features & Functions
             - **SMOOTH 60 (one tap)**: locks refresh rate to 60Hz, 0.5x animations, disables window blur, reduces Wi-Fi/Bluetooth background scans, turns off battery saver, enables performance Game Mode, active standby bucket + doze whitelist, and frees RAM.
             - **Refresh Rate**: choose Auto / 60 / 90 / 120Hz based on the display modes detected on your device.
-            - **Game Boost**: auto-detects installed games (CODM global/Garena/VNG/Warzone/CN prioritized), add custom games by package name, per-game toggles, **OS Downscale** via `cmd game downscale` (Off / 0.9x / 0.8x / 0.7x / 0.6x), **Apply Game Mode**, and **Compile AOT**.
+            - **Game Boost**: auto-detects installed games (CODM global/Garena/VNG/Warzone/CN prioritized), add custom games by package name, per-game toggles, **OS Downscale** via `cmd game downscale` (Off / 0.9x / 0.8x / 0.7x / 0.6x / 0.5x / 0.45x / 0.4x / 0.35x / 0.3x), **Apply Game Mode**, **Compile AOT**, and an **EXTREME 60** button (0.3x downscale + Fixed Performance Mode ON + Game Mode + free RAM; Android 12+).
             - **Bottom tab bar**: 4 tabs — Home, Game, Tuning, Info.
             - **Fine Tuning**: toggles for fast animations, blur off, Wi-Fi/Bluetooth scan off, and Fixed Performance Mode (off by default).
             - **Live Summary**: active refresh rate, battery temperature & level, free RAM, active game count, and `cmd game` support on the ROM.
