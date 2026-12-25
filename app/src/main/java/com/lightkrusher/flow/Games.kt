@@ -10,6 +10,8 @@ object Games {
     /** Popular games first; any other installed game can be added manually. */
     val CATALOG = listOf(
         GameInfo(CODM, "Call of Duty: Mobile", "CODM"),
+        GameInfo("com.garena.game.codm", "Call of Duty: Mobile (Garena)", "CODM"),
+        GameInfo("com.vng.codmvn", "Call of Duty: Mobile (VNG)", "CODM"),
         GameInfo("com.activision.callofduty.warzone", "Call of Duty: Warzone", "CODM"),
         GameInfo("com.tencent.tmgp.cod", "Call of Duty Mobile (CN)", "CODM"),
         GameInfo("com.tencent.ig", "PUBG Mobile", "PUBG"),

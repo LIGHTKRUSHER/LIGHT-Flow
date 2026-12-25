@@ -77,4 +77,26 @@ class Prefs(context: Context) {
     var lastTime: Long
         get() = sp.getLong("last_time", 0L)
         set(v) = sp.edit().putLong("last_time", v).apply()
+
+    // ---- app update state ----
+
+    var skippedUpdateVersion: String?
+        get() = sp.getString("skipped_update_version", null)
+        set(v) = sp.edit().putString("skipped_update_version", v).apply()
+
+    var updateDownloadId: Long
+        get() = sp.getLong("update_download_id", -1L)
+        set(v) = sp.edit().putLong("update_download_id", v).apply()
+
+    var updateDownloadVersion: String
+        get() = sp.getString("update_download_version", "") ?: ""
+        set(v) = sp.edit().putString("update_download_version", v).apply()
+
+    var updateDownloadFile: String
+        get() = sp.getString("update_download_file", "") ?: ""
+        set(v) = sp.edit().putString("update_download_file", v).apply()
+
+    var updateReadyPending: Boolean
+        get() = sp.getBoolean("update_ready_pending", false)
+        set(v) = sp.edit().putBoolean("update_ready_pending", v).apply()
 }

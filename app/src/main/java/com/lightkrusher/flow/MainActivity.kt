@@ -1,12 +1,20 @@
 package com.lightkrusher.flow
 
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -29,6 +37,8 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -85,6 +95,42 @@ class MainActivity : AppCompatActivity() {
     private val heroSubtitleDefault = "Kunci 60Hz • Game Mode performa • animasi cepat • anti-blur • bebas RAM"
     private val fixedPerfDesc = "Paksa performa maksimal — HP lebih panas & boros. Default off."
 
+    // Bottom tabs
+    private lateinit var bannerHost: FrameLayout
+    private lateinit var tabHost: LinearLayout
+    private lateinit var pageHome: LinearLayout
+    private lateinit var pageGames: LinearLayout
+    private lateinit var pageTune: LinearLayout
+    private lateinit var pageInfo: LinearLayout
+    private val tabViews = ArrayList<TabItem>()
+    private var currentTab = 0
+
+    private class TabItem(
+        val root: LinearLayout,
+        val indicator: View,
+        val icon: ImageView,
+        val label: TextView
+    )
+
+    // Update checker / in-app banner
+    private lateinit var updateStatusText: TextView
+    private var updateAvailableVersion: String? = null
+    private var updateChecking = false
+    private var inForeground = false
+    private var installAfterPermission = false
+    private var bannerView: View? = null
+    private val bannerHandler = Handler(Looper.getMainLooper())
+    private val bannerHideRunnable = Runnable { hideBanner() }
+
+    private val downloadReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
+            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+            if (id <= 0L || id != prefs.updateDownloadId) return
+            handleDownloadFinished(id)
+        }
+    }
+
     // ---------------------------------------------------------------- Shizuku listeners
 
     private val permissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
@@ -135,16 +181,47 @@ class MainActivity : AppCompatActivity() {
         syncControls()
         renderGames()
         updateLastCard()
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                downloadReceiver,
+                IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        } catch (_: Throwable) {
+        }
+        window.decorView.postDelayed({
+            if (!isFinishing && !isDestroyed) checkForUpdates(false)
+        }, 1500L)
     }
 
     override fun onResume() {
         super.onResume()
+        inForeground = true
         refreshStatusPill()
         updateLastCard()
+        if (installAfterPermission) {
+            installAfterPermission = false
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+                installUpdateApk()
+            }
+        }
+        checkPendingUpdateDownload()
+        if (prefs.updateReadyPending) showUpdateReadyDialog()
         refreshStatusAsync()
     }
 
+    override fun onPause() {
+        inForeground = false
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        bannerHandler.removeCallbacks(bannerHideRunnable)
+        try {
+            unregisterReceiver(downloadReceiver)
+        } catch (_: Throwable) {
+        }
         try {
             Shizuku.removeRequestPermissionResultListener(permissionListener)
             Shizuku.removeBinderReceivedListener(binderReceivedListener)
@@ -193,44 +270,153 @@ class MainActivity : AppCompatActivity() {
             scroll,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
-        if (Build.VERSION.SDK_INT >= 30) {
-            ViewCompat.setOnApplyWindowInsetsListener(scroll) { v, insets ->
-                val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-                v.setPadding(0, bars.top, 0, bars.bottom)
-                insets
-            }
-            ViewCompat.requestApplyInsets(scroll)
-        }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(16), dp(18), dp(28))
+            setPadding(dp(18), dp(16), dp(18), dp(16))
         }
         scroll.addView(
             content,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         )
-        setContentView(root)
 
         content.addView(buildHeader())
         content.addView(
             makeText(deviceSummary(), 11.5f, color(R.color.flow_text_muted)).apply {
-                setPadding(0, dp(10), 0, dp(16))
+                setPadding(0, dp(10), 0, dp(14))
             }
         )
-        content.addView(buildHero())
-        content.addView(buildStatusCard())
-        content.addView(buildRefreshCard())
-        content.addView(buildGamesCard())
-        content.addView(buildTuneCard())
-        content.addView(buildTipsCard())
-        content.addView(buildLastCard())
-        content.addView(buildRestoreButton())
-        content.addView(
-            makeText("LIGHT-Flow v${BuildConfig.VERSION_NAME} · by LIGHTKRUSHER · Shizuku 13.1.5", 10.5f, color(R.color.flow_text_muted)).apply {
+
+        pageHome = page()
+        pageHome.addView(buildHero())
+        pageHome.addView(buildStatusCard())
+        pageHome.addView(buildLastCard())
+        pageHome.addView(buildRestoreButton())
+
+        pageGames = page()
+        pageGames.addView(buildGamesCard())
+
+        pageTune = page()
+        pageTune.addView(buildRefreshCard())
+        pageTune.addView(buildTuneCard())
+
+        pageInfo = page()
+        pageInfo.addView(buildAboutCard())
+        pageInfo.addView(buildTipsCard())
+        pageInfo.addView(
+            makeText(
+                "LIGHT-Flow v${BuildConfig.VERSION_NAME} · by LIGHTKRUSHER · Shizuku 13.1.5",
+                10.5f,
+                color(R.color.flow_text_muted)
+            ).apply {
                 gravity = Gravity.CENTER
-                setPadding(0, dp(16), 0, 0)
+                setPadding(0, dp(4), 0, dp(4))
             }
         )
+
+        for (p in listOf(pageHome, pageGames, pageTune, pageInfo)) content.addView(p)
+
+        bannerHost = FrameLayout(this)
+        root.addView(
+            bannerHost,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
+        )
+
+        tabHost = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                val r = dp(20).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setColor(color(R.color.flow_surface))
+                setStroke(dp(1), color(R.color.flow_border))
+            }
+            elevation = dp(12).toFloat()
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        addTab(R.drawable.ic_bolt, "Beranda") { selectTab(0) }
+        addTab(R.drawable.ic_game, "Game") { selectTab(1) }
+        addTab(R.drawable.ic_tune, "Tuning") { selectTab(2) }
+        addTab(R.drawable.ic_tips, "Info") { selectTab(3) }
+        root.addView(
+            tabHost,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+        )
+
+        if (Build.VERSION.SDK_INT >= 30) {
+            ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+                val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+                scroll.setPadding(0, bars.top, 0, bars.bottom + dp(86))
+                tabHost.setPadding(dp(6), dp(6), dp(6), dp(6) + bars.bottom)
+                bannerHost.setPadding(dp(18), bars.top + dp(8), dp(18), 0)
+                insets
+            }
+            ViewCompat.requestApplyInsets(root)
+        } else {
+            scroll.setPadding(0, 0, 0, dp(86))
+        }
+
+        setContentView(root)
+        selectTab(0)
+    }
+
+    private fun page(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        visibility = View.GONE
+    }
+
+    private fun addTab(iconRes: Int, label: String, onClick: () -> Unit) {
+        val item = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(4), dp(7), dp(4), dp(5))
+            isClickable = true
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            background = ripple(
+                shapeBg(this@MainActivity, Color.TRANSPARENT, 14),
+                withAlpha(color(R.color.flow_cyan), 0.10f)
+            )
+            setOnClickListener { onClick() }
+        }
+        val indicator = View(this).apply {
+            background = shapeBg(this@MainActivity, Color.TRANSPARENT, 50)
+            layoutParams = LinearLayout.LayoutParams(dp(18), dp(3)).apply { bottomMargin = dp(5) }
+        }
+        val icon = ImageView(this).apply {
+            setImageResource(iconRes)
+            layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+        }
+        val labelView = makeText(label, 10f, color(R.color.flow_text_muted), bold = false).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(3), 0, 0)
+        }
+        item.addView(indicator)
+        item.addView(icon)
+        item.addView(labelView)
+        tabHost.addView(item)
+        tabViews.add(TabItem(item, indicator, icon, labelView))
+    }
+
+    private fun selectTab(index: Int) {
+        val pages = listOf(pageHome, pageGames, pageTune, pageInfo)
+        if (index !in pages.indices) return
+        currentTab = index
+        for ((i, p) in pages.withIndex()) {
+            p.visibility = if (i == index) View.VISIBLE else View.GONE
+        }
+        for ((i, t) in tabViews.withIndex()) {
+            val active = i == index
+            val c = color(if (active) R.color.flow_cyan else R.color.flow_text_muted)
+            t.icon.setColorFilter(c)
+            t.label.setTextColor(c)
+            t.label.typeface = Typeface.create("sans-serif", if (active) Typeface.BOLD else Typeface.NORMAL)
+            t.indicator.background = shapeBg(this, if (active) color(R.color.flow_cyan) else Color.TRANSPARENT, 50)
+        }
+        scroll.scrollTo(0, 0)
     }
 
     private fun card(): LinearLayout = LinearLayout(this).apply {
@@ -759,6 +945,33 @@ class MainActivity : AppCompatActivity() {
             addView(makeText("Restore Defaults", 13.5f, color(R.color.flow_red), bold = true))
             setOnClickListener { onRestoreClick() }
         }
+    }
+
+    private fun buildAboutCard(): View {
+        val card = card()
+        card.addView(sectionHeader(R.drawable.ic_shield, "Update & Tentang", "Cek rilis terbaru langsung dari GitHub"))
+        updateStatusText = makeText("", 12f, color(R.color.flow_text_dim)).apply {
+            setPadding(0, dp(12), 0, 0)
+        }
+        card.addView(updateStatusText)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        val btn = outlineButton("Cek Update", R.drawable.ic_restore) { checkForUpdates(true) }
+        row.addView(btn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        card.addView(row)
+        card.addView(
+            makeText("Buka GitHub Releases ›", 12f, color(R.color.flow_cyan), bold = true).apply {
+                setPadding(0, dp(10), 0, 0)
+                setOnClickListener { openUrl("https://github.com/LIGHTKRUSHER/LIGHT-Flow/releases") }
+            }
+        )
+        refreshUpdateCard()
+        return card
     }
 
     // ---------------------------------------------------------------- rendering
@@ -1511,6 +1724,293 @@ class MainActivity : AppCompatActivity() {
             toast("${Games.appLabel(this, pkg)} ditambahkan")
         }
     }
+
+    // ---------------------------------------------------------------- update checker
+
+    private fun appVersion(): String = BuildConfig.VERSION_NAME
+
+    private fun openUrl(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (t: Throwable) {
+            toast("Nggak bisa buka link: ${t.message}")
+        }
+    }
+
+    private fun refreshUpdateCard() {
+        if (!::updateStatusText.isInitialized) return
+        val v = appVersion()
+        val avail = updateAvailableVersion
+        if (avail != null) {
+            updateStatusText.text = "Update tersedia: v$avail (terpasang v$v). Tap \"Cek Update\" buat download."
+            updateStatusText.setTextColor(color(R.color.flow_amber))
+        } else {
+            updateStatusText.text = "Versi terpasang: v$v · cek update otomatis tiap app dibuka."
+            updateStatusText.setTextColor(color(R.color.flow_text_dim))
+        }
+    }
+
+    private fun showBanner(
+        title: String,
+        subtitle: String = "",
+        accent: Int = color(R.color.flow_cyan),
+        durationMs: Long = 3600L
+    ) {
+        bannerHandler.removeCallbacks(bannerHideRunnable)
+        bannerView?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        val banner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            background = shapeBg(this@MainActivity, color(R.color.flow_surface_high), 16, withAlpha(accent, 0.55f), 1)
+            elevation = dp(10).toFloat()
+            isClickable = true
+            setOnClickListener { hideBanner() }
+        }
+        val icon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_bolt)
+            setColorFilter(accent)
+            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) }
+        }
+        banner.addView(icon)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        col.addView(makeText(title, 13f, color(R.color.flow_text), bold = true))
+        if (subtitle.isNotBlank()) {
+            col.addView(
+                makeText(subtitle, 11f, color(R.color.flow_text_dim)).apply {
+                    setPadding(0, dp(2), 0, 0)
+                }
+            )
+        }
+        banner.addView(col)
+        bannerHost.addView(
+            banner,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        bannerView = banner
+        bannerHandler.postDelayed(bannerHideRunnable, durationMs)
+    }
+
+    private fun hideBanner() {
+        bannerHandler.removeCallbacks(bannerHideRunnable)
+        bannerView?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        bannerView = null
+    }
+
+    private fun downloadStatus(id: Long): Int {
+        val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        var status = DownloadManager.STATUS_FAILED
+        try {
+            dm.query(DownloadManager.Query().setFilterById(id))?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                    if (idx >= 0) status = c.getInt(idx)
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return status
+    }
+
+    private fun checkForUpdates(manual: Boolean) {
+        if (updateChecking) {
+            if (manual) showBanner("Mengecek update…", "Tunggu sebentar, request sebelumnya masih jalan.")
+            return
+        }
+        updateChecking = true
+        if (manual) showBanner("Mengecek update…", "Menghubungi GitHub Releases LIGHT-Flow.")
+        UpdateChecker.fetchLatest { release, error ->
+            updateChecking = false
+            if (isFinishing || isDestroyed) return@fetchLatest
+            if (release == null) {
+                if (manual) {
+                    showInfoDialog(
+                        "Gagal cek update",
+                        "Nggak bisa ambil info rilis terbaru dari GitHub" + (if (!error.isNullOrBlank()) " ($error)." else ".")
+                    )
+                }
+                return@fetchLatest
+            }
+            val current = appVersion()
+            if (UpdateChecker.isNewer(release.version, current)) {
+                updateAvailableVersion = release.version
+                refreshUpdateCard()
+                if (!manual && prefs.skippedUpdateVersion == release.version) return@fetchLatest
+                showUpdateAvailableDialog(release, current)
+            } else {
+                updateAvailableVersion = null
+                refreshUpdateCard()
+                if (manual) {
+                    showInfoDialog(
+                        "LIGHT-Flow udah terbaru",
+                        "Versi terpasang: v$current.\nRilis terbaru di GitHub: ${release.tag}.\n\nNggak ada update baru buat sekarang."
+                    )
+                }
+            }
+        }
+    }
+
+    private fun plainReleaseNotes(raw: String): String = raw.lines()
+        .map { it.trim().trimStart('#').trim().replace("**", "").replace("`", "") }
+        .filter { it.isNotBlank() }
+        .joinToString("\n")
+
+    private fun showInfoDialog(
+        title: String,
+        message: String,
+        positive: String = "Tutup",
+        onPositive: (() -> Unit)? = null
+    ) {
+        val d = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton(positive) { _, _ -> onPositive?.invoke() }
+            .create()
+        d.show()
+        styleDialog(d)
+    }
+
+    private fun showUpdateAvailableDialog(release: FlowRelease, current: String) {
+        val notes = plainReleaseNotes(release.notes)
+        val message = buildString {
+            append("Versi terpasang: v$current\nVersi terbaru: ${release.tag}\n")
+            if (notes.isNotBlank()) {
+                append("\n")
+                append(notes)
+            }
+            if (release.apkUrl.isNullOrBlank()) {
+                append("\n\nAPK belum ada di rilis ini — buka halaman GitHub buat download manual.")
+            }
+        }
+        val d = AlertDialog.Builder(this)
+            .setTitle("Update tersedia: ${release.tag}")
+            .setMessage(message)
+            .setPositiveButton("Download Update") { _, _ ->
+                if (release.apkUrl.isNullOrBlank()) openUrl(release.htmlUrl) else startUpdateDownload(release)
+            }
+            .setNegativeButton("Nanti") { _, _ -> prefs.skippedUpdateVersion = release.version }
+            .setNeutralButton("GitHub") { _, _ -> openUrl(release.htmlUrl) }
+            .create()
+        d.show()
+        styleDialog(d)
+    }
+
+    private fun startUpdateDownload(release: FlowRelease) {
+        val fileName = release.apkName ?: "LIGHT-Flow-v${release.version}.apk"
+        if (release.apkUrl.isNullOrBlank()) {
+            showInfoDialog("Update gagal", "Rilis ${release.tag} belum nyertain file APK.")
+            return
+        }
+        val target = UpdateChecker.downloadedApkFile(this, fileName)
+        if (target.exists() && prefs.updateDownloadVersion == release.version) {
+            prefs.updateDownloadFile = fileName
+            showUpdateReadyDialog()
+            return
+        }
+        val existingId = prefs.updateDownloadId
+        if (existingId > 0L) {
+            val status = downloadStatus(existingId)
+            if (status == DownloadManager.STATUS_RUNNING ||
+                status == DownloadManager.STATUS_PENDING ||
+                status == DownloadManager.STATUS_PAUSED
+            ) {
+                showBanner("Update lagi di-download", fileName)
+                return
+            }
+        }
+        try {
+            if (target.exists()) target.delete()
+            val id = UpdateChecker.startDownload(this, release, fileName)
+            if (id <= 0L) throw IllegalStateException("download enqueue failed")
+            prefs.updateDownloadId = id
+            prefs.updateDownloadVersion = release.version
+            prefs.updateDownloadFile = fileName
+            prefs.updateReadyPending = false
+            showBanner("Download update dimulai", fileName, color(R.color.flow_green_soft))
+        } catch (t: Throwable) {
+            showInfoDialog("Download gagal", "Nggak bisa mulai download: ${t.message ?: t.javaClass.simpleName}")
+        }
+    }
+
+    private fun handleDownloadFinished(id: Long) {
+        val status = downloadStatus(id)
+        if (status == DownloadManager.STATUS_SUCCESSFUL) {
+            prefs.updateDownloadId = -1L
+            prefs.updateReadyPending = true
+            if (inForeground) showUpdateReadyDialog()
+        } else if (status == DownloadManager.STATUS_FAILED) {
+            prefs.updateDownloadId = -1L
+            prefs.updateReadyPending = false
+            showBanner("Download update gagal", "Coba lagi dari tab Info › Cek Update", color(R.color.flow_red), 4500L)
+        }
+    }
+
+    private fun checkPendingUpdateDownload() {
+        val id = prefs.updateDownloadId
+        if (id <= 0L) return
+        val status = downloadStatus(id)
+        if (status == DownloadManager.STATUS_SUCCESSFUL || status == DownloadManager.STATUS_FAILED) {
+            handleDownloadFinished(id)
+        }
+    }
+
+    private fun showUpdateReadyDialog() {
+        val fileName = prefs.updateDownloadFile
+        if (fileName.isBlank()) {
+            prefs.updateReadyPending = false
+            return
+        }
+        prefs.updateReadyPending = false
+        val d = AlertDialog.Builder(this)
+            .setTitle("Update siap di-install")
+            .setMessage("File $fileName udah ke-download. Install sekarang? Android bakal minta izin \"Install unknown apps\" kalau belum dikasih.")
+            .setPositiveButton("Install") { _, _ -> installUpdateApk() }
+            .setNegativeButton("Nanti", null)
+            .create()
+        d.show()
+        styleDialog(d)
+    }
+
+    private fun installUpdateApk() {
+        val fileName = prefs.updateDownloadFile
+        if (fileName.isBlank()) return
+        val file = UpdateChecker.downloadedApkFile(this, fileName)
+        if (!file.exists()) {
+            showInfoDialog("Update gagal", "File APK update nggak ketemu. Download ulang dari tab Info.")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            installAfterPermission = true
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (t: Throwable) {
+                installAfterPermission = false
+                showInfoDialog("Izin diperlukan", "Kasih izin \"Install unknown apps\" buat LIGHT-Flow dulu, terus balik ke sini.")
+            }
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                clipData = ClipData.newRawUri("apk", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (t: Throwable) {
+            showInfoDialog("Install gagal", "Nggak bisa buka installer: ${t.message ?: t.javaClass.simpleName}")
+        }
+    }
+
+    // ---------------------------------------------------------------- misc
 
     private fun toast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
