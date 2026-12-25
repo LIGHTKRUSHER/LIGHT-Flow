@@ -34,7 +34,25 @@ jobs:
           echo "XML resources OK"
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: |
+          set +e
+          ./gradlew assembleDebug --no-daemon --stacktrace > gradle-build.log 2>&1
+          RC=$?
+          if [ $RC -ne 0 ]; then
+            grep -E "^e: " gradle-build.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+            grep -E "e: file:|error:|FAILED|What went wrong|Caused by" gradle-build.log | head -40 || true
+            tail -60 gradle-build.log
+          else
+            tail -6 gradle-build.log
+          fi
+          exit $RC
+
+      - name: Upload Gradle log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-build-log
+          path: gradle-build.log
 
       - name: Rename Debug APK with version
         id: apk
