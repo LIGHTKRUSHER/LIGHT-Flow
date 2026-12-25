@@ -104,7 +104,7 @@ jobs:
             - **Automatic System Language**: follows the phone's locale — Bahasa Indonesia for `in`/`id`, English for every other country/locale (UI, activity log, dialogs and push notifications).
             - **CODM Anti-Stutter Tips** + honest notes for OPPO A53 (CPH2139 / Snapdragon 460 / ColorOS 12.1).
             - **Backup & Restore Defaults**: every changed system setting is snapshotted first and can be restored.
-            - **Activity Log**: every Shizuku command result (✓ / ✗ / –) with expandable details.
+            - **Activity Log**: every Shizuku command result (✓ / ✗ / –) with expandable details (reliable process wait, no false timeout).
             - **No root required**: all system changes run through Shizuku (ADB shell, uid 2000).
 
             ### File & Checksum

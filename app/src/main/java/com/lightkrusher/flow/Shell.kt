@@ -2,6 +2,7 @@ package com.lightkrusher.flow
 
 import android.content.pm.PackageManager
 import rikka.shizuku.Shizuku
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
@@ -76,9 +77,28 @@ object Shell {
         reader.isDaemon = true
         reader.start()
 
+        // NOTE: ShizukuRemoteProcess overrides waitFor() but NOT
+        // Process.waitFor(timeout, TimeUnit). The JDK default polls
+        // exitValue(), and Shizuku's binder wraps IllegalThreadStateException
+        // differently, so the default method throws and every command was
+        // misreported as "Timeout" (and killed right away) even when it ran.
+        // Call the blocking waitFor() on a helper thread and join with timeout.
+        var exit = -1
+        val done = CountDownLatch(1)
+        val waiter = Thread {
+            try {
+                exit = process.waitFor()
+            } catch (_: Throwable) {
+            } finally {
+                done.countDown()
+            }
+        }
+        waiter.isDaemon = true
+        waiter.start()
+
         val finished = try {
-            process.waitFor(timeoutMs.coerceAtLeast(1000L), TimeUnit.MILLISECONDS)
-        } catch (t: Throwable) {
+            done.await(timeoutMs.coerceAtLeast(1000L), TimeUnit.MILLISECONDS)
+        } catch (_: Throwable) {
             false
         }
         if (!finished) {
@@ -86,21 +106,16 @@ object Shell {
                 process.destroy()
             } catch (_: Throwable) {
             }
+            try {
+                done.await(500L, TimeUnit.MILLISECONDS)
+            } catch (_: Throwable) {
+            }
         }
         try {
-            reader.join(700L)
+            reader.join(if (finished) 1500L else 300L)
         } catch (_: Throwable) {
         }
-        val exit = if (finished) {
-            try {
-                process.exitValue()
-            } catch (t: Throwable) {
-                -1
-            }
-        } else {
-            -1
-        }
         val output = synchronized(sb) { sb.toString() }.trim()
-        return Result(finished && exit == 0, exit, output, !finished)
+        return Result(finished && exit == 0, if (finished) exit else -1, output, !finished)
     }
 }

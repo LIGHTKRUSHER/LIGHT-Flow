@@ -140,12 +140,22 @@ object FlowEngine {
     /** Parses the subcommands supported by `cmd game` on this ROM. */
     fun gameCapabilities(): Set<String> {
         val r = Shell.exec("cmd game help", 12000L)
-        if (r.output.isBlank()) return emptySet()
+        val text = r.output
+        if (text.isBlank()) return emptySet()
         val caps = HashSet<String>()
-        val re = Regex("^\\s{2}([a-z][a-z-]*)\\b")
-        for (line in r.output.lines()) {
-            val m = re.find(line) ?: continue
-            caps.add(m.groupValues[1])
+        // Help entries look like "  mode [...]", "  downscale [...]", "  fps [...]".
+        val re = Regex("(?m)^\\s*([a-z][a-z0-9-]*)\\b(?=\\s|$)")
+        for (m in re.findAll(text)) {
+            val token = m.groupValues[1]
+            if (token != "game") caps.add(token)
+        }
+        if (caps.isEmpty()) {
+            // Some vendor builds print subcommands inline, e.g. "usage: game [mode|downscale]".
+            for (k in listOf("mode", "fps", "downscale")) {
+                if (Regex("(?<![A-Za-z0-9_-])$k(?![A-Za-z0-9_-])").containsMatchIn(text)) {
+                    caps.add(k)
+                }
+            }
         }
         return caps
     }
