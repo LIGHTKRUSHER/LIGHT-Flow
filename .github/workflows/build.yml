@@ -25,6 +25,14 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
+      - name: Decode google-services.json from secret (base64)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
+          test -s app/google-services.json || { echo "::error::Secret GOOGLE_SERVICES_JSON kosong atau bukan base64 yang valid"; exit 1; }
+          echo "google-services.json siap untuk Firebase."
+
       - name: Validate XML Resources
         run: |
           shopt -s globstar nullglob

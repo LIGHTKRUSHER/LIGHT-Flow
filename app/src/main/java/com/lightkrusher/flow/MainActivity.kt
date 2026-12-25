@@ -37,11 +37,13 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.firebase.messaging.FirebaseMessaging
 import rikka.shizuku.Shizuku
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -52,6 +54,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val REQ_SHIZUKU = 4242
+        private const val FCM_NOTIFICATION_REQUEST = 4343
         private const val PACKAGE_SHIZUKU = "moe.shizuku.privileged.api"
     }
 
@@ -92,8 +95,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statGameValue: TextView
     private lateinit var statGameSub: TextView
 
-    private val heroSubtitleDefault = "Kunci 60Hz • Game Mode performa • animasi cepat • anti-blur • bebas RAM"
-    private val fixedPerfDesc = "Paksa performa maksimal — HP lebih panas & boros. Default off."
+    private val heroSubtitleDefault: String
+        get() = L.t(
+            "Kunci 60Hz • Game Mode performa • animasi cepat • anti-blur • bebas RAM",
+            "Lock 60Hz • Performance Game Mode • fast animations • anti-blur • free RAM"
+        )
+    private val fixedPerfDesc: String
+        get() = L.t(
+            "Paksa performa maksimal — HP lebih panas & boros. Default off.",
+            "Force maximum performance — phone gets hotter & drains faster. Default off."
+        )
 
     // Bottom tabs
     private lateinit var bannerHost: FrameLayout
@@ -164,8 +175,14 @@ class MainActivity : AppCompatActivity() {
             lastState = null
             refreshStatusPill()
             applyFixedPerfAvailability()
-            capsText.text = "Shizuku mati — aktifkan lagi buat cek dukungan cmd game."
-            sysStateText.text = "Shizuku mati — status sistem nggak kebaca."
+            capsText.text = L.t(
+                "Shizuku mati — aktifkan lagi buat cek dukungan cmd game.",
+                "Shizuku is stopped — start it again to check cmd game support."
+            )
+            sysStateText.text = L.t(
+                "Shizuku mati — status sistem nggak kebaca.",
+                "Shizuku is stopped — system status unavailable."
+            )
         }
     }
 
@@ -177,6 +194,7 @@ class MainActivity : AppCompatActivity() {
         setupWindow()
         buildUi()
         registerShizuku()
+        initFcm()
         refreshStatusPill()
         syncControls()
         renderGames()
@@ -254,6 +272,35 @@ class MainActivity : AppCompatActivity() {
             Shizuku.addBinderReceivedListener(binderReceivedListener)
             Shizuku.addBinderDeadListener(binderDeadListener)
         } catch (_: Throwable) {
+        }
+    }
+
+    private fun initFcm() {
+        try {
+            FlowMessagingService.ensureChannel(this)
+            if (Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(
+                    this,
+                    android.Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED &&
+                !prefs.fcmPermissionAsked
+            ) {
+                prefs.fcmPermissionAsked = true
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                    FCM_NOTIFICATION_REQUEST
+                )
+            }
+            val messaging = FirebaseMessaging.getInstance()
+            messaging.subscribeToTopic(FlowMessagingService.TOPIC_UPDATES)
+            messaging.token.addOnSuccessListener { token ->
+                if (token.isNotBlank() && prefs.fcmToken != token) {
+                    prefs.fcmToken = token
+                }
+            }
+        } catch (_: Throwable) {
+            // Firebase / Google Play services unavailable.
         }
     }
 
@@ -1002,7 +1049,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun stylePill(text: String, fg: Int, bg: Int, stroke: Int) {
-        statusPill.text = text
+        statusPill.text = L.tr(text)
         statusPill.setTextColor(fg)
         statusPill.background = ripple(shapeBg(this, bg, 50, stroke, 1), withAlpha(fg, 0.25f))
     }
@@ -1029,7 +1076,7 @@ class MainActivity : AppCompatActivity() {
         sw.isEnabled = supported
         sw.alpha = if (supported) 1f else 0.4f
         switchRows["fixed_perf"]?.alpha = if (supported) 1f else 0.55f
-        fixedPerfSub.text = if (known && !supported) "Nggak didukung ROM ini." else fixedPerfDesc
+        fixedPerfSub.text = if (known && !supported) L.t("Nggak didukung ROM ini.", "Not supported by this ROM.") else fixedPerfDesc
     }
 
     private fun renderRefreshChips() {
@@ -1123,8 +1170,14 @@ class MainActivity : AppCompatActivity() {
     private fun updateHeroMeta() {
         if (!::heroMeta.isInitialized) return
         val parts = ArrayList<String>()
-        parts.add(if (prefs.refreshTarget > 0) "Target ${prefs.refreshTarget}Hz" else "Refresh Auto")
-        parts.add(if (prefs.animFast) "Animasi 0.5x" else "Animasi normal")
+        parts.add(
+            if (prefs.refreshTarget > 0) L.t("Target ${prefs.refreshTarget}Hz", "Target ${prefs.refreshTarget}Hz")
+            else L.t("Refresh Auto", "Auto Refresh")
+        )
+        parts.add(
+            if (prefs.animFast) L.t("Animasi 0.5x", "Animations 0.5x")
+            else L.t("Animasi normal", "Normal animations")
+        )
         parts.add(if (prefs.blurOff) "Blur OFF" else "Blur ON")
         parts.add(if (prefs.scanOff) "Scan OFF" else "Scan ON")
         if (prefs.fixedPerf) parts.add("Fixed perf ON")
@@ -1132,7 +1185,10 @@ class MainActivity : AppCompatActivity() {
             parts.add("OS downscale " + String.format(Locale.US, "%.1fx", prefs.gameDownscale / 100.0))
         }
         val n = selectedGames().size
-        parts.add(if (n > 0) "$n game" else "0 game")
+        parts.add(
+            if (n > 0) L.t("$n game", if (n == 1) "1 game" else "$n games")
+            else L.t("0 game", "0 games")
+        )
         heroMeta.text = parts.joinToString(" · ")
     }
 
@@ -1140,7 +1196,8 @@ class MainActivity : AppCompatActivity() {
         if (!::statGameValue.isInitialized) return
         val n = selectedGames().size
         statGameValue.text = n.toString()
-        statGameSub.text = if (n == 0) "belum ada terpilih" else "game terpilih"
+        statGameSub.text = if (n == 0) L.t("belum ada terpilih", "none selected yet")
+        else L.t("game terpilih", "games selected")
     }
 
     private fun selectedGames(): List<GameInfo> {
@@ -1161,15 +1218,18 @@ class MainActivity : AppCompatActivity() {
     private fun updateLastCard() {
         val body = prefs.lastBody
         if (prefs.lastTime == 0L || prefs.lastTitle.isBlank()) {
-            lastTitle.text = "Belum ada aktivitas"
-            lastMeta.text = "Tekan SMOOTH 60 buat mulai."
+            lastTitle.text = L.tr("Belum ada aktivitas")
+            lastMeta.text = L.tr("Tekan SMOOTH 60 buat mulai.")
             lastMeta.setTextColor(color(R.color.flow_text_muted))
             lastDetailBtn.visibility = View.GONE
             return
         }
-        lastTitle.text = prefs.lastTitle
-        val time = SimpleDateFormat("dd MMM yyyy · HH:mm", Locale("id", "ID")).format(Date(prefs.lastTime))
-        lastMeta.text = "$time · ${prefs.lastOk} berhasil, ${prefs.lastFail} gagal, ${prefs.lastSkipped} dilewati"
+        lastTitle.text = L.tr(prefs.lastTitle)
+        val time = SimpleDateFormat("dd MMM yyyy · HH:mm", Locale.getDefault()).format(Date(prefs.lastTime))
+        lastMeta.text = L.t(
+            "$time · ${prefs.lastOk} berhasil, ${prefs.lastFail} gagal, ${prefs.lastSkipped} dilewati",
+            "$time · ${prefs.lastOk} succeeded, ${prefs.lastFail} failed, ${prefs.lastSkipped} skipped"
+        )
         lastMeta.setTextColor(if (prefs.lastFail > 0) color(R.color.flow_amber) else color(R.color.flow_text_dim))
         lastDetailBtn.visibility = if (body.isBlank()) View.GONE else View.VISIBLE
         lastDetailBtn.setOnClickListener { showTextDialog(prefs.lastTitle, body) }
@@ -1181,8 +1241,8 @@ class MainActivity : AppCompatActivity() {
         refreshStatusPill()
         val granted = Shell.granted()
         if (!granted) {
-            capsText.text = "Aktifkan Shizuku buat cek dukungan cmd game."
-            sysStateText.text = "Aktifkan Shizuku buat baca status sistem."
+            capsText.text = L.tr("Aktifkan Shizuku buat cek dukungan cmd game.")
+            sysStateText.text = L.tr("Aktifkan Shizuku buat baca status sistem.")
             if (lastState != null) {
                 lastState = null
                 applyFixedPerfAvailability()
@@ -1216,29 +1276,29 @@ class MainActivity : AppCompatActivity() {
             statTempValue.text = "—"
             statTempValue.setTextColor(color(R.color.flow_text))
         }
-        statTempSub.text = state.batteryLevel?.let { "Baterai $it%" } ?: "Baterai —"
+        statTempSub.text = state.batteryLevel?.let { L.t("Baterai $it%", "Battery $it%") } ?: L.tr("Baterai —")
 
         statRamValue.text = formatRam(state.freeRamMb)
-        statRamSub.text = "dari " + formatRam(state.totalRamMb)
+        statRamSub.text = L.t("dari ", "of ") + formatRam(state.totalRamMb)
 
         val peak = state.settings["system|peak_refresh_rate"]?.toFloatOrNull()?.toInt()
         val active = state.activeHz
         when {
             active != null -> {
                 statRefreshValue.text = "${active}Hz"
-                statRefreshSub.text = "Aktif"
+                statRefreshSub.text = L.tr("Aktif")
             }
             peak != null && peak > 0 -> {
                 statRefreshValue.text = "${peak}Hz"
-                statRefreshSub.text = "Target (setting)"
+                statRefreshSub.text = L.tr("Target (setting)")
             }
             prefs.refreshTarget > 0 -> {
                 statRefreshValue.text = "${prefs.refreshTarget}Hz"
-                statRefreshSub.text = "Target"
+                statRefreshSub.text = L.t("Target", "Target")
             }
             else -> {
                 statRefreshValue.text = "Auto"
-                statRefreshSub.text = "Bebas"
+                statRefreshSub.text = L.tr("Bebas")
             }
         }
 
@@ -1247,38 +1307,45 @@ class MainActivity : AppCompatActivity() {
         val granted = Shell.granted()
         val s = state.settings
         if (s.isEmpty()) {
-            sysStateText.text = "Aktifkan Shizuku buat baca status sistem."
+            sysStateText.text = L.tr("Aktifkan Shizuku buat baca status sistem.")
         } else {
             val parts = ArrayList<String>()
             val anim = s["global|animator_duration_scale"]?.takeIf { it.isNotBlank() && it != "null" }
                 ?: s["global|window_animation_scale"]?.takeIf { it.isNotBlank() && it != "null" }
-            if (!anim.isNullOrBlank()) parts.add("Animasi ${anim}x")
+            if (!anim.isNullOrBlank()) parts.add(L.t("Animasi ${anim}x", "Animations ${anim}x"))
             s["global|disable_window_blur"]?.let {
                 if (it == "1") parts.add("Blur OFF") else if (it == "0") parts.add("Blur ON")
             }
             s["global|low_power"]?.let {
-                if (it == "1") parts.add("Hemat baterai ON") else if (it == "0") parts.add("Hemat baterai OFF")
+                if (it == "1") parts.add(L.t("Hemat baterai ON", "Battery saver ON"))
+                else if (it == "0") parts.add(L.t("Hemat baterai OFF", "Battery saver OFF"))
             }
             s["global|wifi_scan_always_enabled"]?.let {
-                if (it == "0") parts.add("Scan Wi-Fi OFF")
+                if (it == "0") parts.add(L.t("Scan Wi-Fi OFF", "Wi-Fi scan OFF"))
             }
-            sysStateText.text = if (parts.isEmpty()) "Status sistem: default." else parts.joinToString(" · ")
+            sysStateText.text = if (parts.isEmpty()) L.tr("Status sistem: default.") else parts.joinToString(" · ")
         }
 
         capsText.text = when {
-            !granted -> "Aktifkan Shizuku buat cek dukungan cmd game."
-            state.gameCaps.isEmpty() -> "cmd game nggak tersedia di ROM ini."
-            else -> "Dukungan cmd game: " + listOf("mode", "fps", "downscale").joinToString(" · ") { k ->
+            !granted -> L.tr("Aktifkan Shizuku buat cek dukungan cmd game.")
+            state.gameCaps.isEmpty() -> L.tr("cmd game nggak tersedia di ROM ini.")
+            else -> L.t("Dukungan cmd game: ", "cmd game support: ") + listOf("mode", "fps", "downscale").joinToString(" · ") { k ->
                 "$k ${if (state.gameCaps.contains(k)) "✓" else "✗"}"
             }
         }
 
         val modes = state.modes
         refreshNote.text = when {
-            !granted -> "Aktifkan Shizuku buat deteksi mode layar otomatis."
-            modes.isEmpty() -> "Mode layar nggak kebaca otomatis — pilih target manual."
-            modes.max() <= 60 -> "Layar terdeteksi ${modes.joinToString(" / ")}Hz (maksimal ${modes.max()}Hz — udah mentok). Kunci 60Hz nggak ngubah apa-apa di HP ini."
-            else -> "Mode layar didukung: ${modes.joinToString(" / ")}Hz."
+            !granted -> L.tr("Aktifkan Shizuku buat deteksi mode layar otomatis.")
+            modes.isEmpty() -> L.tr("Mode layar nggak kebaca otomatis — pilih target manual.")
+            modes.max() <= 60 -> L.t(
+                "Layar terdeteksi ${modes.joinToString(" / ")}Hz (maksimal ${modes.max()}Hz — udah mentok). Kunci 60Hz nggak ngubah apa-apa di HP ini.",
+                "Display detected at ${modes.joinToString(" / ")}Hz (max ${modes.max()}Hz — already maxed). Locking to 60Hz changes nothing on this phone."
+            )
+            else -> L.t(
+                "Mode layar didukung: ${modes.joinToString(" / ")}Hz.",
+                "Supported display modes: ${modes.joinToString(" / ")}Hz."
+            )
         }
 
         renderRefreshChips()
@@ -1307,7 +1374,7 @@ class MainActivity : AppCompatActivity() {
             toast("Setujui permintaan izin Shizuku…")
         } catch (t: Throwable) {
             pendingAction = null
-            toast("Gagal minta izin: ${t.message}")
+            toast(L.t("Gagal minta izin: ${t.message}", "Permission request failed: ${t.message}"))
         }
         syncControls()
     }
@@ -1373,11 +1440,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toggleTitle(key: String, on: Boolean): String = when (key) {
-        "anim_fast" -> "Animasi cepat ${if (on) "ON" else "OFF"}"
-        "blur_off" -> "Blur jendela ${if (on) "OFF" else "ON"}"
-        "scan_off" -> "Scan Wi-Fi/Bluetooth ${if (on) "OFF" else "ON"}"
+        "anim_fast" -> L.t(
+            "Animasi cepat ${if (on) "ON" else "OFF"}",
+            "Fast animations ${if (on) "ON" else "OFF"}"
+        )
+        "blur_off" -> L.t(
+            "Blur jendela ${if (on) "OFF" else "ON"}",
+            "Window blur ${if (on) "OFF" else "ON"}"
+        )
+        "scan_off" -> L.t(
+            "Scan Wi-Fi/Bluetooth ${if (on) "OFF" else "ON"}",
+            "Wi-Fi/Bluetooth scan ${if (on) "OFF" else "ON"}"
+        )
         "fixed_perf" -> "Fixed Performance Mode ${if (on) "ON" else "OFF"}"
-        else -> "Fine tune"
+        else -> L.t("Fine tune", "Fine tune")
     }
 
     private fun onGameModeClick() {
@@ -1408,12 +1484,17 @@ class MainActivity : AppCompatActivity() {
             }
             val names = games.joinToString(", ") { it.name }
             val d = AlertDialog.Builder(this)
-                .setTitle("Compile AOT game?")
-                .setMessage("Dexopt AOT (speed) buat: $names.\n\nBisa makan waktu 1–3 menit per game dan HP bakal agak berat. Jangan tutup app selama proses.")
-                .setPositiveButton("Mulai") { _, _ ->
+                .setTitle(L.tr("Compile AOT game?"))
+                .setMessage(
+                    L.t(
+                        "Dexopt AOT (speed) buat: $names.\n\nBisa makan waktu 1–3 menit per game dan HP bakal agak berat. Jangan tutup app selama proses.",
+                        "AOT dexopt (speed) for: $names.\n\nThis can take 1–3 minutes per game and the phone will be under heavy load. Don't close the app during the process."
+                    )
+                )
+                .setPositiveButton(L.tr("Mulai")) { _, _ ->
                     runReport("Compile AOT", true) { prog -> FlowEngine.compileGames(applicationContext, games, prog) }
                 }
-                .setNegativeButton("Batal", null)
+                .setNegativeButton(L.tr("Batal"), null)
                 .create()
             d.show()
             styleDialog(d)
@@ -1427,13 +1508,18 @@ class MainActivity : AppCompatActivity() {
         }
         runWithPermission {
             val d = AlertDialog.Builder(this)
-                .setTitle("Restore Defaults?")
-                .setMessage("Setelan yang diubah LIGHT-Flow (refresh rate, animasi, blur, scan, game mode, OS downscale, doze whitelist, fixed performance) dikembalikan ke kondisi sebelum app ini mengubahnya.")
-                .setPositiveButton("Restore") { _, _ ->
+                .setTitle(L.tr("Restore Defaults?"))
+                .setMessage(
+                    L.t(
+                        "Setelan yang diubah LIGHT-Flow (refresh rate, animasi, blur, scan, game mode, OS downscale, doze whitelist, fixed performance) dikembalikan ke kondisi sebelum app ini mengubahnya.",
+                        "Settings changed by LIGHT-Flow (refresh rate, animations, blur, scanning, game mode, OS downscale, doze whitelist, fixed performance) will be restored to their state before this app touched them."
+                    )
+                )
+                .setPositiveButton(L.tr("Restore")) { _, _ ->
                     val games = selectedGames()
                     runReport("Restore Defaults", true) { prog -> FlowEngine.restoreDefaults(applicationContext, games, prog) }
                 }
-                .setNegativeButton("Batal", null)
+                .setNegativeButton(L.tr("Batal"), null)
                 .create()
             d.show()
             styleDialog(d)
@@ -1448,12 +1534,12 @@ class MainActivity : AppCompatActivity() {
         busy = true
         heroCard.alpha = 0.82f
         heroCard.isEnabled = false
-        heroSubtitle.text = "Menyiapkan perintah…"
+        heroSubtitle.text = L.t("Menyiapkan perintah…", "Preparing commands…")
         executor.execute {
             val report = try {
                 task { msg ->
                     runOnUiThread {
-                        if (busy) heroSubtitle.text = "Memproses: $msg"
+                        if (busy) heroSubtitle.text = L.t("Memproses: $msg", "Running: $msg")
                     }
                 }
             } catch (t: Throwable) {
@@ -1479,9 +1565,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun summaryLine(r: RunReport): String {
         val parts = ArrayList<String>()
-        parts.add("${r.okCount} berhasil")
-        if (r.failCount > 0) parts.add("${r.failCount} gagal")
-        if (r.skippedCount > 0) parts.add("${r.skippedCount} dilewati")
+        parts.add(L.t("${r.okCount} berhasil", "${r.okCount} succeeded"))
+        if (r.failCount > 0) parts.add(L.t("${r.failCount} gagal", "${r.failCount} failed"))
+        if (r.skippedCount > 0) parts.add(L.t("${r.skippedCount} dilewati", "${r.skippedCount} skipped"))
         return r.title + " · " + parts.joinToString(", ")
     }
 
@@ -1507,14 +1593,14 @@ class MainActivity : AppCompatActivity() {
             sb.append("    $ ").append(r.cmd).append('\n')
             sb.append("    ").append(r.output).append('\n')
         }
-        if (sb.isEmpty()) sb.append("Tidak ada perintah yang dijalankan.")
+        if (sb.isEmpty()) sb.append(L.tr("Tidak ada perintah yang dijalankan."))
         return sb.toString().trim()
     }
 
     private fun formatReport(report: RunReport): CharSequence {
         val sb = SpannableStringBuilder()
         if (report.results.isEmpty()) {
-            sb.append("Tidak ada perintah yang dijalankan.")
+            sb.append(L.tr("Tidak ada perintah yang dijalankan."))
             return sb
         }
         for ((idx, r) in report.results.withIndex()) {
@@ -1573,7 +1659,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun showResultDialog(report: RunReport) {
         val summary = makeText(
-            "${report.okCount} berhasil · ${report.failCount} gagal · ${report.skippedCount} dilewati",
+            L.t(
+                "${report.okCount} berhasil · ${report.failCount} gagal · ${report.skippedCount} dilewati",
+                "${report.okCount} succeeded · ${report.failCount} failed · ${report.skippedCount} skipped"
+            ),
             11.5f,
             color(R.color.flow_text_dim)
         ).apply { setPadding(dp(20), dp(12), dp(20), dp(4)) }
@@ -1598,9 +1687,9 @@ class MainActivity : AppCompatActivity() {
             )
         )
         val dialog = AlertDialog.Builder(this)
-            .setTitle(report.title)
+            .setTitle(L.tr(report.title))
             .setView(box)
-            .setPositiveButton("Tutup", null)
+            .setPositiveButton(L.tr("Tutup"), null)
             .create()
         dialog.show()
         styleDialog(dialog)
@@ -1630,9 +1719,9 @@ class MainActivity : AppCompatActivity() {
             )
         }
         val dialog = AlertDialog.Builder(this)
-            .setTitle(if (title.isBlank()) "Detail Perintah" else title)
+            .setTitle(if (title.isBlank()) L.tr("Detail Perintah") else L.tr(title))
             .setView(wrap)
-            .setPositiveButton("Tutup", null)
+            .setPositiveButton(L.tr("Tutup"), null)
             .create()
         dialog.show()
         styleDialog(dialog)
@@ -1640,16 +1729,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun showShizukuDialog() {
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Aktifkan Shizuku dulu")
+            .setTitle(L.tr("Aktifkan Shizuku dulu"))
             .setMessage(
-                "LIGHT-Flow jalanin perintah ADB lewat Shizuku, tanpa root.\n\n" +
-                    "1. Install Shizuku (Play Store / GitHub).\n" +
-                    "2. Buka Shizuku → mulai lewat Wireless Debugging (Android 11+) atau ADB.\n" +
-                    "3. Balik ke sini, tap \"Minta Izin\" lalu pilih Allow.\n\n" +
-                    "Kalau Shizuku belum jalan, tombol \"Buka Shizuku\" bakal buka app-nya (atau halaman unduh kalau belum terpasang)."
+                L.t(
+                    "LIGHT-Flow jalanin perintah ADB lewat Shizuku, tanpa root.\n\n" +
+                        "1. Install Shizuku (Play Store / GitHub).\n" +
+                        "2. Buka Shizuku → mulai lewat Wireless Debugging (Android 11+) atau ADB.\n" +
+                        "3. Balik ke sini, tap \"Minta Izin\" lalu pilih Allow.\n\n" +
+                        "Kalau Shizuku belum jalan, tombol \"Buka Shizuku\" bakal buka app-nya (atau halaman unduh kalau belum terpasang).",
+                    "LIGHT-Flow runs ADB commands through Shizuku, no root required.\n\n" +
+                        "1. Install Shizuku (Play Store / GitHub).\n" +
+                        "2. Open Shizuku → start via Wireless Debugging (Android 11+) or ADB.\n" +
+                        "3. Come back here, tap \"Grant Permission\" and choose Allow.\n\n" +
+                        "If Shizuku isn't running, the \"Open Shizuku\" button opens the app (or the download page if it isn't installed)."
+                )
             )
-            .setPositiveButton("Buka Shizuku") { _, _ -> openShizuku() }
-            .setNeutralButton("Minta Izin") { _, _ ->
+            .setPositiveButton(L.tr("Buka Shizuku")) { _, _ -> openShizuku() }
+            .setNeutralButton(L.tr("Minta Izin")) { _, _ ->
                 if (Shell.ping()) {
                     runWithPermission { refreshStatusAsync() }
                 } else {
@@ -1657,7 +1753,7 @@ class MainActivity : AppCompatActivity() {
                     openShizuku()
                 }
             }
-            .setNegativeButton("Tutup", null)
+            .setNegativeButton(L.tr("Tutup"), null)
             .create()
         dialog.show()
         styleDialog(dialog)
@@ -1675,7 +1771,7 @@ class MainActivity : AppCompatActivity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/RikkaApps/Shizuku/releases/latest")))
         } catch (t: Throwable) {
-            toast("Nggak bisa buka browser: ${t.message}")
+            toast(L.t("Nggak bisa buka browser: ${t.message}", "Couldn't open browser: ${t.message}"))
         }
     }
 
@@ -1694,11 +1790,11 @@ class MainActivity : AppCompatActivity() {
             addView(input, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Tambah game manual")
-            .setMessage("Masukin package name game (bisa dicek di URL Play Store: id=...).")
+            .setTitle(L.tr("Tambah game manual"))
+            .setMessage(L.tr("Masukin package name game (bisa dicek di URL Play Store: id=...)."))
             .setView(wrap)
-            .setPositiveButton("Tambah", null)
-            .setNegativeButton("Batal", null)
+            .setPositiveButton(L.tr("Tambah"), null)
+            .setNegativeButton(L.tr("Batal"), null)
             .create()
         dialog.show()
         styleDialog(dialog)
@@ -1721,7 +1817,7 @@ class MainActivity : AppCompatActivity() {
             dialog.dismiss()
             renderGames()
             updateHeroMeta()
-            toast("${Games.appLabel(this, pkg)} ditambahkan")
+            toast(L.t("${Games.appLabel(this, pkg)} ditambahkan", "${Games.appLabel(this, pkg)} added"))
         }
     }
 
@@ -1733,7 +1829,7 @@ class MainActivity : AppCompatActivity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (t: Throwable) {
-            toast("Nggak bisa buka link: ${t.message}")
+            toast(L.t("Nggak bisa buka link: ${t.message}", "Couldn't open link: ${t.message}"))
         }
     }
 
@@ -1742,10 +1838,16 @@ class MainActivity : AppCompatActivity() {
         val v = appVersion()
         val avail = updateAvailableVersion
         if (avail != null) {
-            updateStatusText.text = "Update tersedia: v$avail (terpasang v$v). Tap \"Cek Update\" buat download."
+            updateStatusText.text = L.t(
+                "Update tersedia: v$avail (terpasang v$v). Tap \"Cek Update\" buat download.",
+                "Update available: v$avail (installed v$v). Tap \"Check Update\" to download."
+            )
             updateStatusText.setTextColor(color(R.color.flow_amber))
         } else {
-            updateStatusText.text = "Versi terpasang: v$v · cek update otomatis tiap app dibuka."
+            updateStatusText.text = L.t(
+                "Versi terpasang: v$v · cek update otomatis tiap app dibuka.",
+                "Installed version: v$v · auto-checks every time the app opens."
+            )
             updateStatusText.setTextColor(color(R.color.flow_text_dim))
         }
     }
@@ -1817,19 +1919,22 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkForUpdates(manual: Boolean) {
         if (updateChecking) {
-            if (manual) showBanner("Mengecek update…", "Tunggu sebentar, request sebelumnya masih jalan.")
+            if (manual) showBanner(L.tr("Mengecek update…"), L.tr("Tunggu sebentar, request sebelumnya masih jalan."))
             return
         }
         updateChecking = true
-        if (manual) showBanner("Mengecek update…", "Menghubungi GitHub Releases LIGHT-Flow.")
+        if (manual) showBanner(L.tr("Mengecek update…"), L.t("Menghubungi GitHub Releases LIGHT-Flow.", "Contacting LIGHT-Flow GitHub Releases."))
         UpdateChecker.fetchLatest { release, error ->
             updateChecking = false
             if (isFinishing || isDestroyed) return@fetchLatest
             if (release == null) {
                 if (manual) {
                     showInfoDialog(
-                        "Gagal cek update",
-                        "Nggak bisa ambil info rilis terbaru dari GitHub" + (if (!error.isNullOrBlank()) " ($error)." else ".")
+                        L.tr("Gagal cek update"),
+                        L.t(
+                            "Nggak bisa ambil info rilis terbaru dari GitHub" + (if (!error.isNullOrBlank()) " ($error)." else "."),
+                            "Couldn't fetch the latest release info from GitHub" + (if (!error.isNullOrBlank()) " ($error)." else ".")
+                        )
                     )
                 }
                 return@fetchLatest
@@ -1845,8 +1950,11 @@ class MainActivity : AppCompatActivity() {
                 refreshUpdateCard()
                 if (manual) {
                     showInfoDialog(
-                        "LIGHT-Flow udah terbaru",
-                        "Versi terpasang: v$current.\nRilis terbaru di GitHub: ${release.tag}.\n\nNggak ada update baru buat sekarang."
+                        L.tr("LIGHT-Flow udah terbaru"),
+                        L.t(
+                            "Versi terpasang: v$current.\nRilis terbaru di GitHub: ${release.tag}.\n\nNggak ada update baru buat sekarang.",
+                            "Installed version: v$current.\nLatest GitHub release: ${release.tag}.\n\nNo new update right now."
+                        )
                     )
                 }
             }
@@ -1865,9 +1973,9 @@ class MainActivity : AppCompatActivity() {
         onPositive: (() -> Unit)? = null
     ) {
         val d = AlertDialog.Builder(this)
-            .setTitle(title)
-            .setMessage(message)
-            .setPositiveButton(positive) { _, _ -> onPositive?.invoke() }
+            .setTitle(L.tr(title))
+            .setMessage(L.tr(message))
+            .setPositiveButton(L.tr(positive)) { _, _ -> onPositive?.invoke() }
             .create()
         d.show()
         styleDialog(d)
@@ -1876,23 +1984,33 @@ class MainActivity : AppCompatActivity() {
     private fun showUpdateAvailableDialog(release: FlowRelease, current: String) {
         val notes = plainReleaseNotes(release.notes)
         val message = buildString {
-            append("Versi terpasang: v$current\nVersi terbaru: ${release.tag}\n")
+            append(
+                L.t(
+                    "Versi terpasang: v$current\nVersi terbaru: ${release.tag}\n",
+                    "Installed version: v$current\nLatest version: ${release.tag}\n"
+                )
+            )
             if (notes.isNotBlank()) {
                 append("\n")
                 append(notes)
             }
             if (release.apkUrl.isNullOrBlank()) {
-                append("\n\nAPK belum ada di rilis ini — buka halaman GitHub buat download manual.")
+                append(
+                    L.t(
+                        "\n\nAPK belum ada di rilis ini — buka halaman GitHub buat download manual.",
+                        "\n\nThis release doesn't include an APK yet — open the GitHub page to download manually."
+                    )
+                )
             }
         }
         val d = AlertDialog.Builder(this)
-            .setTitle("Update tersedia: ${release.tag}")
+            .setTitle(L.t("Update tersedia: ${release.tag}", "Update available: ${release.tag}"))
             .setMessage(message)
-            .setPositiveButton("Download Update") { _, _ ->
+            .setPositiveButton(L.tr("Download Update")) { _, _ ->
                 if (release.apkUrl.isNullOrBlank()) openUrl(release.htmlUrl) else startUpdateDownload(release)
             }
-            .setNegativeButton("Nanti") { _, _ -> prefs.skippedUpdateVersion = release.version }
-            .setNeutralButton("GitHub") { _, _ -> openUrl(release.htmlUrl) }
+            .setNegativeButton(L.tr("Nanti")) { _, _ -> prefs.skippedUpdateVersion = release.version }
+            .setNeutralButton(L.tr("GitHub")) { _, _ -> openUrl(release.htmlUrl) }
             .create()
         d.show()
         styleDialog(d)
@@ -1901,7 +2019,7 @@ class MainActivity : AppCompatActivity() {
     private fun startUpdateDownload(release: FlowRelease) {
         val fileName = release.apkName ?: "LIGHT-Flow-v${release.version}.apk"
         if (release.apkUrl.isNullOrBlank()) {
-            showInfoDialog("Update gagal", "Rilis ${release.tag} belum nyertain file APK.")
+            showInfoDialog(L.tr("Update gagal"), L.t("Rilis ${release.tag} belum nyertain file APK.", "Release ${release.tag} doesn't include an APK file yet."))
             return
         }
         val target = UpdateChecker.downloadedApkFile(this, fileName)
@@ -1917,7 +2035,7 @@ class MainActivity : AppCompatActivity() {
                 status == DownloadManager.STATUS_PENDING ||
                 status == DownloadManager.STATUS_PAUSED
             ) {
-                showBanner("Update lagi di-download", fileName)
+                showBanner(L.tr("Update lagi di-download"), fileName)
                 return
             }
         }
@@ -1929,9 +2047,9 @@ class MainActivity : AppCompatActivity() {
             prefs.updateDownloadVersion = release.version
             prefs.updateDownloadFile = fileName
             prefs.updateReadyPending = false
-            showBanner("Download update dimulai", fileName, color(R.color.flow_green_soft))
+            showBanner(L.tr("Download update dimulai"), fileName, color(R.color.flow_green_soft))
         } catch (t: Throwable) {
-            showInfoDialog("Download gagal", "Nggak bisa mulai download: ${t.message ?: t.javaClass.simpleName}")
+            showInfoDialog(L.tr("Download gagal"), L.t("Nggak bisa mulai download: ${t.message ?: t.javaClass.simpleName}", "Couldn't start download: ${t.message ?: t.javaClass.simpleName}"))
         }
     }
 
@@ -1944,7 +2062,7 @@ class MainActivity : AppCompatActivity() {
         } else if (status == DownloadManager.STATUS_FAILED) {
             prefs.updateDownloadId = -1L
             prefs.updateReadyPending = false
-            showBanner("Download update gagal", "Coba lagi dari tab Info › Cek Update", color(R.color.flow_red), 4500L)
+            showBanner(L.tr("Download update gagal"), L.tr("Coba lagi dari tab Info › Cek Update"), color(R.color.flow_red), 4500L)
         }
     }
 
@@ -1965,10 +2083,15 @@ class MainActivity : AppCompatActivity() {
         }
         prefs.updateReadyPending = false
         val d = AlertDialog.Builder(this)
-            .setTitle("Update siap di-install")
-            .setMessage("File $fileName udah ke-download. Install sekarang? Android bakal minta izin \"Install unknown apps\" kalau belum dikasih.")
-            .setPositiveButton("Install") { _, _ -> installUpdateApk() }
-            .setNegativeButton("Nanti", null)
+            .setTitle(L.tr("Update siap di-install"))
+            .setMessage(
+                L.t(
+                    "File $fileName udah ke-download. Install sekarang? Android bakal minta izin \"Install unknown apps\" kalau belum dikasih.",
+                    "$fileName has been downloaded. Install now? Android will ask for \"Install unknown apps\" permission if it isn't granted yet."
+                )
+            )
+            .setPositiveButton(L.tr("Install")) { _, _ -> installUpdateApk() }
+            .setNegativeButton(L.tr("Nanti"), null)
             .create()
         d.show()
         styleDialog(d)
@@ -1979,7 +2102,13 @@ class MainActivity : AppCompatActivity() {
         if (fileName.isBlank()) return
         val file = UpdateChecker.downloadedApkFile(this, fileName)
         if (!file.exists()) {
-            showInfoDialog("Update gagal", "File APK update nggak ketemu. Download ulang dari tab Info.")
+            showInfoDialog(
+                L.tr("Update gagal"),
+                L.t(
+                    "File APK update nggak ketemu. Download ulang dari tab Info.",
+                    "Update APK file not found. Download it again from the Info tab."
+                )
+            )
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
@@ -1993,7 +2122,13 @@ class MainActivity : AppCompatActivity() {
                 )
             } catch (t: Throwable) {
                 installAfterPermission = false
-                showInfoDialog("Izin diperlukan", "Kasih izin \"Install unknown apps\" buat LIGHT-Flow dulu, terus balik ke sini.")
+                showInfoDialog(
+                    L.tr("Izin diperlukan"),
+                    L.t(
+                        "Kasih izin \"Install unknown apps\" buat LIGHT-Flow dulu, terus balik ke sini.",
+                        "Grant the \"Install unknown apps\" permission for LIGHT-Flow first, then come back here."
+                    )
+                )
             }
             return
         }
@@ -2006,13 +2141,13 @@ class MainActivity : AppCompatActivity() {
             }
             startActivity(intent)
         } catch (t: Throwable) {
-            showInfoDialog("Install gagal", "Nggak bisa buka installer: ${t.message ?: t.javaClass.simpleName}")
+            showInfoDialog(L.tr("Install gagal"), L.t("Nggak bisa buka installer: ${t.message ?: t.javaClass.simpleName}", "Couldn't open installer: ${t.message ?: t.javaClass.simpleName}"))
         }
     }
 
     // ---------------------------------------------------------------- misc
 
     private fun toast(msg: String) {
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, L.tr(msg), Toast.LENGTH_SHORT).show()
     }
 }

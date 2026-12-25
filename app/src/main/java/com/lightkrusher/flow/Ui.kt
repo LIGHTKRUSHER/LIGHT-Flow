@@ -60,7 +60,7 @@ fun Context.makeText(
     bold: Boolean = false,
     medium: Boolean = false
 ): TextView = TextView(this).apply {
-    this.text = text
+    this.text = L.tr(text)
     setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
     setTextColor(color)
     typeface = when {
@@ -76,7 +76,7 @@ fun Context.makeText(
 fun Context.chipView(label: String, selected: Boolean, onClick: () -> Unit): TextView {
     val ctx = this
     return TextView(ctx).apply {
-        text = label
+        text = L.tr(label)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
         setTextColor(if (selected) ctx.color(R.color.flow_ink) else ctx.color(R.color.flow_text_dim))
         typeface = Typeface.create("sans-serif", if (selected) Typeface.BOLD else Typeface.NORMAL)

@@ -1,0 +1,49 @@
+name: Send LIGHT-Flow Push Notification
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "Notification title"
+        required: false
+        default: "Tes notifikasi LIGHT-Flow"
+      body:
+        description: "Notification body"
+        required: false
+        default: "Push notification FCM jalan! 🚀"
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Send FCM push notification
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          PUSH_TITLE: ${{ inputs.title }}
+          PUSH_BODY: ${{ inputs.body }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::error::Secret FIREBASE_SERVICE_ACCOUNT belum diset"
+            exit 1
+          fi
+          WORK="$RUNNER_TEMP/fcm"
+          mkdir -p "$WORK"
+          FIRST=$(printf '%s' "$FIREBASE_SERVICE_ACCOUNT" | sed -e 's/^[[:space:]]*//' | head -c 1)
+          if [ "$FIRST" = "{" ]; then
+            printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$WORK/service-account.json"
+          else
+            printf '%s' "$FIREBASE_SERVICE_ACCOUNT" | base64 -d > "$WORK/service-account.json"
+          fi
+          node -e "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'))" "$WORK/service-account.json" \
+            || { echo "::error::Secret FIREBASE_SERVICE_ACCOUNT bukan JSON service account yang valid"; exit 1; }
+          cd "$WORK"
+          npm init -y >/dev/null 2>&1
+          npm install firebase-admin@13 --no-audit --no-fund >/dev/null 2>&1
+          cp "$GITHUB_WORKSPACE/.github/scripts/send_fcm_update.js" ./send_fcm_update.js
+          SERVICE_ACCOUNT="$WORK/service-account.json" APP_VERSION="test" node send_fcm_update.js

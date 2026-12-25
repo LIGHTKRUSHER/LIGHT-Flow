@@ -80,6 +80,14 @@ class Prefs(context: Context) {
 
     // ---- app update state ----
 
+    var fcmToken: String
+        get() = sp.getString("fcm_token", "") ?: ""
+        set(value) = sp.edit().putString("fcm_token", value).apply()
+
+    var fcmPermissionAsked: Boolean
+        get() = sp.getBoolean("fcm_permission_asked", false)
+        set(value) = sp.edit().putBoolean("fcm_permission_asked", value).apply()
+
     var skippedUpdateVersion: String?
         get() = sp.getString("skipped_update_version", null)
         set(v) = sp.edit().putString("skipped_update_version", v).apply()

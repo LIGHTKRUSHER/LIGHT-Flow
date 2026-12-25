@@ -4,7 +4,7 @@ APK non-root (via **Shizuku**) buat bikin HP & game lebih mulus di 60Hz/60fps. D
 
 > Non-root Android app (powered by **Shizuku**) to make your phone and games smoother at 60Hz/60fps. Tuned for OPPO A53 (CPH2139 / Snapdragon 460 / ColorOS 12.1), works on Android 7+ (API 24).
 
-📦 Download APK: [GitHub Releases](../../releases) · 📱 Package: `com.lightkrusher.flow` · Versi terbaru: **v1.0.1**
+📦 Download APK: [GitHub Releases](../../releases) · 📱 Package: `com.lightkrusher.flow` · Versi terbaru: **v1.0.2**
 
 ---
 
@@ -18,7 +18,9 @@ APK non-root (via **Shizuku**) buat bikin HP & game lebih mulus di 60Hz/60fps. D
 - **Fine Tuning** — toggle animasi cepat, blur off, scan Wi-Fi/Bluetooth off, dan Fixed Performance Mode (default off).
 - **Ringkasan Kondisi** — refresh rate aktif, suhu & level baterai, RAM bebas, jumlah game aktif, dan dukungan `cmd game` di ROM.
 - **Tips CODM Anti-Patah** — saran grafis & suhu buat HP kelas Snapdragon 460.
-- **Notifikasi Update** — cek otomatis ke GitHub Releases tiap app dibuka + tombol **Cek Update** manual di tab Info; dialog update, download APK lewat DownloadManager, dan install langsung dari app.
+- **Notifikasi Update (in-app)** — cek otomatis ke GitHub Releases tiap app dibuka + tombol **Cek Update** manual di tab Info; dialog update, download APK lewat DownloadManager, dan install langsung dari app.
+- **Push Notification (FCM)** — notifikasi update rilis/announcement dikirim ke topic `updates` (channel `flow_updates`), jadi tetap masuk walau app lagi ditutup; Android 13+ minta izin notifikasi sekali.
+- **Bahasa otomatis ikut sistem HP** — kalau bahasa HP Indonesia (`in`/`id`) UI pakai Bahasa Indonesia; kalau bahasa HP negara lain UI otomatis pakai English.
 - **Log Aktivitas** — hasil tiap perintah (✓ / ✗ / –) bisa dilihat detailnya.
 - **Backup & Restore Defaults** — setelan asli disimpan sebelum diubah dan bisa dikembalikan.
 - **Tanpa root** — semua perintah sistem lewat Shizuku (ADB shell, uid 2000).
@@ -30,10 +32,10 @@ APK non-root (via **Shizuku**) buat bikin HP & game lebih mulus di 60Hz/60fps. D
 - **Snapdragon 460 + RAM 4/6 GB bukan kelas 60fps stabil buat CODM** — app cuma bantu ngurangin stutter/frame pacing, bukan sulap.
 - **`cmd game fps` nggak didukung ColorOS 12.1 di OPPO A53** — fitur FPS override cuma jalan kalau ROM-nya mendukung (`cmd game help`).
 - **Fixed Performance Mode bikin HP cepat panas** → throttle; makanya default off.
-- **Update check butuh internet** — kalau GitHub nggak bisa diakses, cek update manual bakal gagal (nggak ada push notification latar/background).
+- **Update check butuh internet** — kalau GitHub nggak bisa diakses, cek update manual bakal gagal. Push notification FCM butuh Google Play Services + koneksi internet dan izin notifikasi (Android 13+).
 - **Install update dari app butuh izin "Install unknown apps"** dan download pakai DownloadManager (nggak ada auto-install diam-diam).
 - **Hasil bisa beda tiap HP/ROM** — dukungan `cmd game`, `cmd power`, dan mode refresh rate tergantung vendor.
-- **Cuma UI Bahasa Indonesia** (belum ada opsi ganti bahasa di dalam app).
+- **Bahasa UI cuma Indonesia & English** — locale negara lain otomatis fallback ke English (belum ada terjemahan bahasa lain atau pilihan bahasa manual di dalam app).
 - **Belum ada proteksi/anti-brick** — semua perubahan setting sistem jadi tanggung jawab pengguna (untungnya ada Restore Defaults).
 
 ### Cara Pakai Singkat
@@ -54,7 +56,9 @@ APK non-root (via **Shizuku**) buat bikin HP & game lebih mulus di 60Hz/60fps. D
 - **Fine Tuning** — direct toggles for fast animations, blur off, Wi-Fi/Bluetooth scan off, and Fixed Performance Mode (off by default).
 - **Live Summary** — active refresh rate, battery temperature & level, free RAM, active game count, and `cmd game` support on the ROM.
 - **Anti-Stutter CODM Tips** — graphics and thermal advice for Snapdragon 460-class phones.
-- **Update Notification** — auto-checks GitHub Releases on every launch plus a manual **Check Update** button in the Info tab; shows an update dialog, downloads the APK via DownloadManager, and installs it from the app.
+- **In-app Update Notification** — auto-checks GitHub Releases on every launch plus a manual **Check Update** button in the Info tab; shows an update dialog, downloads the APK via DownloadManager, and installs it from the app.
+- **Push Notifications (FCM)** — release/announcement pushes are sent to the `updates` topic (channel `flow_updates`), so they arrive even when the app is closed; Android 13+ asks for notification permission once.
+- **Automatic language following the phone** — Indonesian system language (`in`/`id`) shows Bahasa Indonesia; every other country/locale automatically gets English.
 - **Activity Log** — every command result (✓ / ✗ / –) with expandable details.
 - **Backup & Restore Defaults** — original settings are saved before any change and can be restored.
 - **No root** — all system commands run through Shizuku (ADB shell, uid 2000).
@@ -66,10 +70,10 @@ APK non-root (via **Shizuku**) buat bikin HP & game lebih mulus di 60Hz/60fps. D
 - **Snapdragon 460 + 4/6 GB RAM is not a stable-60fps CODM device** — the app only helps reduce stutter/frame pacing; it is not magic.
 - **`cmd game fps` is not supported on ColorOS 12.1 (OPPO A53)** — FPS override only works on ROMs that expose it (`cmd game help`).
 - **Fixed Performance Mode heats up the phone faster** → throttling; it is off by default.
-- **Update check needs internet** — if GitHub is unreachable the check fails (no background/push update notifications).
+- **Update check needs internet** — if GitHub is unreachable the check fails. FCM push needs Google Play Services, an internet connection, and notification permission (Android 13+).
 - **In-app update install needs "Install unknown apps" permission** and uses DownloadManager (no silent auto-install).
 - **Results vary by phone/ROM** — support for `cmd game`, `cmd power`, and refresh rate modes depends on the vendor.
-- **Indonesian UI only** (no in-app language switch yet).
+- **UI languages are Indonesian & English only** — other locales automatically fall back to English (no other translations or manual in-app language picker yet).
 - **No extra safety net** — all system setting changes are at your own risk (Restore Defaults is provided).
 
 ### Quick Start

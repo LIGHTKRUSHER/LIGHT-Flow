@@ -41,6 +41,8 @@ data class DeviceState(
 object FlowEngine {
     const val PRESET_REFRESH = 60
 
+    private fun tt(id: String, en: String): String = L.t(id, en)
+
     val STATE_KEYS = listOf(
         "global" to "window_animation_scale",
         "global" to "transition_animation_scale",
@@ -53,11 +55,12 @@ object FlowEngine {
         "system" to "peak_refresh_rate"
     )
 
-    private val ANIM_KEYS = listOf(
-        "window_animation_scale" to "Animasi jendela 0.5x",
-        "transition_animation_scale" to "Animasi transisi 0.5x",
-        "animator_duration_scale" to "Animasi durasi 0.5x"
-    )
+    private val ANIM_KEYS: List<Pair<String, String>>
+        get() = listOf(
+            "window_animation_scale" to tt("Animasi jendela 0.5x", "Window animation 0.5x"),
+            "transition_animation_scale" to tt("Animasi transisi 0.5x", "Transition animation 0.5x"),
+            "animator_duration_scale" to tt("Animasi durasi 0.5x", "Animator duration 0.5x")
+        )
 
     val DOWNSCALE_OPTIONS = listOf(0, 90, 80, 70, 60)
 
@@ -107,9 +110,9 @@ object FlowEngine {
     private fun describe(r: Shell.Result): String {
         val out = r.output.replace(Regex("\\s+"), " ").trim()
         return when {
-            r.timedOut -> "Timeout — proses dihentikan" + if (out.isEmpty()) "" else " · ${out.take(160)}"
+            r.timedOut -> tt("Timeout — proses dihentikan", "Timeout — process stopped") + if (out.isEmpty()) "" else " · ${out.take(160)}"
             r.ok && out.isEmpty() -> "OK"
-            out.isEmpty() -> "Gagal (exit ${r.exit})"
+            out.isEmpty() -> tt("Gagal (exit ${r.exit})", "Failed (exit ${r.exit})")
             else -> out.take(300)
         }
     }
@@ -157,7 +160,7 @@ object FlowEngine {
     ): List<CmdResult> {
         val out = ArrayList<CmdResult>()
         if (games.isEmpty()) {
-            out.add(CmdResult("Game Boost", "-", false, "Belum ada game terpilih / terpasang", skipped = true))
+            out.add(CmdResult("Game Boost", "-", false, tt("Belum ada game terpilih / terpasang", "No game selected / installed"), skipped = true))
             return out
         }
         if (!caps.contains("mode")) {
@@ -166,7 +169,7 @@ object FlowEngine {
                     "Game Mode performance",
                     "cmd game mode performance",
                     false,
-                    "cmd game mode tidak tersedia di ROM ini",
+                    tt("cmd game mode tidak tersedia di ROM ini", "cmd game mode is not available on this ROM"),
                     skipped = true
                 )
             )
@@ -177,7 +180,7 @@ object FlowEngine {
                     "OS Downscale",
                     "cmd game downscale",
                     false,
-                    "cmd game downscale tidak tersedia di ROM ini",
+                    tt("cmd game downscale tidak tersedia di ROM ini", "cmd game downscale is not available on this ROM"),
                     skipped = true
                 )
             )
@@ -199,7 +202,14 @@ object FlowEngine {
                     )
                 )
             }
-            out.add(runStep("Prioritas aktif · ${g.name}", "cmd activity set-standby-bucket ${g.pkg} active", 15000L, onProgress))
+            out.add(
+                runStep(
+                    tt("Prioritas aktif · ${g.name}", "Active priority · ${g.name}"),
+                    "cmd activity set-standby-bucket ${g.pkg} active",
+                    15000L,
+                    onProgress
+                )
+            )
             out.add(runStep("Doze whitelist · ${g.name}", "cmd deviceidle whitelist +${g.pkg}", 15000L, onProgress))
         }
         return out
@@ -219,15 +229,15 @@ object FlowEngine {
         val caps = gameCapabilities()
         val steps = ArrayList<Pair<String, String>>()
         val hz = "$PRESET_REFRESH.0"
-        steps.add("Kunci layar ${PRESET_REFRESH}Hz (min)" to put("system", "min_refresh_rate", hz))
-        steps.add("Kunci layar ${PRESET_REFRESH}Hz (peak)" to put("system", "peak_refresh_rate", hz))
+        steps.add(tt("Kunci layar ${PRESET_REFRESH}Hz (min)", "Lock screen ${PRESET_REFRESH}Hz (min)") to put("system", "min_refresh_rate", hz))
+        steps.add(tt("Kunci layar ${PRESET_REFRESH}Hz (peak)", "Lock screen ${PRESET_REFRESH}Hz (peak)") to put("system", "peak_refresh_rate", hz))
         for ((k, label) in ANIM_KEYS) {
             steps.add(label to put("global", k, "0.5"))
         }
-        steps.add("Matikan blur jendela" to put("global", "disable_window_blur", "1"))
-        steps.add("Kurangi scan Wi-Fi" to put("global", "wifi_scan_always_enabled", "0"))
-        steps.add("Kurangi scan Bluetooth" to put("global", "ble_scan_always_enabled", "0"))
-        steps.add("Matikan hemat baterai" to put("global", "low_power", "0"))
+        steps.add(tt("Matikan blur jendela", "Disable window blur") to put("global", "disable_window_blur", "1"))
+        steps.add(tt("Kurangi scan Wi-Fi", "Reduce Wi-Fi scanning") to put("global", "wifi_scan_always_enabled", "0"))
+        steps.add(tt("Kurangi scan Bluetooth", "Reduce Bluetooth scanning") to put("global", "ble_scan_always_enabled", "0"))
+        steps.add(tt("Matikan hemat baterai", "Turn off battery saver") to put("global", "low_power", "0"))
         if (prefs.fixedPerf) {
             prefs.fixedPerfApplied = true
             steps.add("Fixed Performance Mode" to "cmd power set-fixed-performance-mode-enabled true")
@@ -238,15 +248,15 @@ object FlowEngine {
             results.add(runStep(label, cmd, 20000L, onProgress))
         }
         results.addAll(gameSteps(games, caps, prefs.gameDownscale, onProgress))
-        results.add(runStep("Bebaskan RAM (kill background)", "am kill-all", 20000L, onProgress))
-        return RunReport("SMOOTH 60 diterapkan", results)
+        results.add(runStep(tt("Bebaskan RAM (kill background)", "Free RAM (kill background)"), "am kill-all", 20000L, onProgress))
+        return RunReport(tt("SMOOTH 60 diterapkan", "SMOOTH 60 applied"), results)
     }
 
     fun applyGameMode(ctx: Context, games: List<GameInfo>, onProgress: (String) -> Unit = {}): RunReport {
         val caps = gameCapabilities()
         val prefs = Prefs(ctx)
         val results = gameSteps(games, caps, prefs.gameDownscale, onProgress)
-        return RunReport("Game Mode diterapkan", results)
+        return RunReport(tt("Game Mode diterapkan", "Game Mode applied"), results)
     }
 
     fun setRefresh(ctx: Context, hz: Int, onProgress: (String) -> Unit = {}): RunReport {
@@ -259,8 +269,8 @@ object FlowEngine {
             results.add(runStep("Refresh rate Auto (peak)", "settings delete system peak_refresh_rate", 20000L, onProgress))
         } else {
             val value = "$hz.0"
-            results.add(runStep("Kunci layar ${hz}Hz (min)", put("system", "min_refresh_rate", value), 20000L, onProgress))
-            results.add(runStep("Kunci layar ${hz}Hz (peak)", put("system", "peak_refresh_rate", value), 20000L, onProgress))
+            results.add(runStep(tt("Kunci layar ${hz}Hz (min)", "Lock screen ${hz}Hz (min)"), put("system", "min_refresh_rate", value), 20000L, onProgress))
+            results.add(runStep(tt("Kunci layar ${hz}Hz (peak)", "Lock screen ${hz}Hz (peak)"), put("system", "peak_refresh_rate", value), 20000L, onProgress))
         }
         return RunReport(if (hz <= 0) "Refresh rate: Auto" else "Refresh rate: ${hz}Hz", results)
     }
@@ -273,13 +283,13 @@ object FlowEngine {
         when (key) {
             "anim_fast" -> {
                 prefs.animFast = on
-                title = "Animasi cepat ${if (on) "ON" else "OFF"}"
+                title = tt("Animasi cepat ${if (on) "ON" else "OFF"}", "Fast animations ${if (on) "ON" else "OFF"}")
                 for ((k, _) in ANIM_KEYS) {
                     if (on) {
                         val label = when (k) {
-                            "window_animation_scale" -> "Animasi jendela 0.5x"
-                            "transition_animation_scale" -> "Animasi transisi 0.5x"
-                            else -> "Animasi durasi 0.5x"
+                            "window_animation_scale" -> tt("Animasi jendela 0.5x", "Window animation 0.5x")
+                            "transition_animation_scale" -> tt("Animasi transisi 0.5x", "Transition animation 0.5x")
+                            else -> tt("Animasi durasi 0.5x", "Animator duration 0.5x")
                         }
                         steps.add(label to put("global", k, "0.5"))
                     } else {
@@ -289,16 +299,16 @@ object FlowEngine {
             }
             "blur_off" -> {
                 prefs.blurOff = on
-                title = "Blur jendela ${if (on) "OFF" else "ON"}"
-                if (on) steps.add("Matikan blur jendela" to put("global", "disable_window_blur", "1"))
+                title = tt("Blur jendela ${if (on) "OFF" else "ON"}", "Window blur ${if (on) "OFF" else "ON"}")
+                if (on) steps.add(tt("Matikan blur jendela", "Disable window blur") to put("global", "disable_window_blur", "1"))
                 else steps.add(restoreValueCmd(ctx, "global", "disable_window_blur", "0"))
             }
             "scan_off" -> {
                 prefs.scanOff = on
-                title = "Scan Wi-Fi/Bluetooth ${if (on) "OFF" else "ON"}"
+                title = tt("Scan Wi-Fi/Bluetooth ${if (on) "OFF" else "ON"}", "Wi-Fi/Bluetooth scan ${if (on) "OFF" else "ON"}")
                 if (on) {
-                    steps.add("Kurangi scan Wi-Fi" to put("global", "wifi_scan_always_enabled", "0"))
-                    steps.add("Kurangi scan Bluetooth" to put("global", "ble_scan_always_enabled", "0"))
+                    steps.add(tt("Kurangi scan Wi-Fi", "Reduce Wi-Fi scanning") to put("global", "wifi_scan_always_enabled", "0"))
+                    steps.add(tt("Kurangi scan Bluetooth", "Reduce Bluetooth scanning") to put("global", "ble_scan_always_enabled", "0"))
                 } else {
                     steps.add(restoreValueCmd(ctx, "global", "wifi_scan_always_enabled", null))
                     steps.add(restoreValueCmd(ctx, "global", "ble_scan_always_enabled", null))
@@ -310,7 +320,7 @@ object FlowEngine {
                 title = "Fixed Performance Mode ${if (on) "ON" else "OFF"}"
                 steps.add("Fixed Performance Mode ${if (on) "ON" else "OFF"}" to "cmd power set-fixed-performance-mode-enabled $on")
             }
-            else -> return RunReport("Fine tune", emptyList())
+            else -> return RunReport(tt("Fine tune", "Fine tune"), emptyList())
         }
         val results = ArrayList<CmdResult>()
         for ((label, cmd) in steps) {
@@ -326,11 +336,19 @@ object FlowEngine {
         val results = ArrayList<CmdResult>()
         val title = if (percent <= 0) "OS Downscale: Off" else "OS Downscale: ${ratioString(percent)}x"
         if (games.isEmpty()) {
-            results.add(CmdResult("OS Downscale", "-", false, "Belum ada game terpilih / terpasang", skipped = true))
+            results.add(CmdResult("OS Downscale", "-", false, tt("Belum ada game terpilih / terpasang", "No game selected / installed"), skipped = true))
             return RunReport(title, results)
         }
         if (!caps.contains("downscale")) {
-            results.add(CmdResult("OS Downscale", "cmd game downscale", false, "cmd game downscale tidak tersedia di ROM ini", skipped = true))
+            results.add(
+                CmdResult(
+                    "OS Downscale",
+                    "cmd game downscale",
+                    false,
+                    tt("cmd game downscale tidak tersedia di ROM ini", "cmd game downscale is not available on this ROM"),
+                    skipped = true
+                )
+            )
             return RunReport(title, results)
         }
         for (g in games) {
@@ -354,21 +372,21 @@ object FlowEngine {
         if (games.isEmpty()) {
             return RunReport(
                 "Compile AOT",
-                listOf(CmdResult("AOT compile", "cmd package compile", false, "Belum ada game terpilih / terpasang", skipped = true))
+                listOf(CmdResult("AOT compile", "cmd package compile", false, tt("Belum ada game terpilih / terpasang", "No game selected / installed"), skipped = true))
             )
         }
         val results = ArrayList<CmdResult>()
         for (g in games) {
             results.add(
                 runStep(
-                    "AOT compile · ${g.name} (bisa 1–3 menit)",
+                    tt("AOT compile · ${g.name} (bisa 1–3 menit)", "AOT compile · ${g.name} (takes 1–3 min)"),
                     "cmd package compile -m speed -f ${g.pkg}",
                     420000L,
                     onProgress
                 )
             )
         }
-        return RunReport("Compile AOT selesai", results)
+        return RunReport(tt("Compile AOT selesai", "AOT compile finished"), results)
     }
 
     fun restoreDefaults(ctx: Context, games: List<GameInfo>, onProgress: (String) -> Unit = {}): RunReport {
@@ -400,7 +418,7 @@ object FlowEngine {
             if (caps.contains("downscale")) {
                 cmds.add("OS Downscale off · ${g.name}" to "cmd game downscale disable ${g.pkg}")
             }
-            cmds.add("Lepas Doze whitelist · ${g.name}" to "cmd deviceidle whitelist -${g.pkg}")
+            cmds.add(tt("Lepas Doze whitelist · ${g.name}", "Remove Doze whitelist · ${g.name}") to "cmd deviceidle whitelist -${g.pkg}")
         }
         if (prefs.fixedPerfApplied || prefs.fixedPerf) {
             cmds.add("Fixed Performance Mode off" to "cmd power set-fixed-performance-mode-enabled false")

@@ -26,6 +26,14 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
+      - name: Decode google-services.json from secret (base64)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
+          test -s app/google-services.json || { echo "::error::Secret GOOGLE_SERVICES_JSON kosong atau bukan base64 yang valid"; exit 1; }
+          echo "google-services.json siap untuk Firebase."
+
       - name: Decode release keystore from secret (base64)
         env:
           RELEASE_KEYSTORE: ${{ secrets.RELEASE_KEYSTORE }}
@@ -82,25 +90,55 @@ jobs:
           body: |
             ## LIGHT-Flow ${{ github.ref_name }} — Smooth 60 Engine
 
-            APK non-root yang jalan lewat **Shizuku** buat bikin HP & game lebih mulus di 60fps.
+            Non-root Android app powered by **Shizuku** to make your phone and games smoother at 60Hz/60fps.
 
-            ### Fitur
-            - **SMOOTH 60** satu tap: kunci refresh rate 60Hz, animasi 0.5x, matikan blur, kurangi scan Wi-Fi/Bluetooth, matikan hemat baterai, Game Mode performance, prioritas aktif + doze whitelist, dan bebas RAM.
-            - **Refresh Rate**: pilih Auto / 60 / 90 / 120Hz (mengikuti mode layar yang terdeteksi).
-            - **Game Boost**: deteksi game terpasang (CODM diprioritaskan), tambah game manual, **OS Downscale** via `cmd game downscale` (Off / 0.9x / 0.8x / 0.7x / 0.6x), **Terapkan Game Mode**, dan **Compile AOT**.
-            - **Fine Tuning**: toggle animasi, blur, scan Wi-Fi/BT, dan Fixed Performance Mode.
-            - **Ringkasan Kondisi**: target refresh rate, suhu baterai, RAM bebas, jumlah game aktif, dukungan `cmd game` di ROM.
-            - **Tips CODM Anti-Patah** + catatan jujur buat OPPO A53 (CPH2139 / Snapdragon 460 / ColorOS 12.1).
-            - **Backup & Restore Defaults**: semua setelan sistem yang diubah disimpan dulu dan bisa dikembalikan.
-            - Semua perubahan pakai Shizuku (ADB shell) tanpa root, lengkap dengan log perintah.
+            ### Features & Functions
+            - **SMOOTH 60 (one tap)**: locks refresh rate to 60Hz, 0.5x animations, disables window blur, reduces Wi-Fi/Bluetooth background scans, turns off battery saver, enables performance Game Mode, active standby bucket + doze whitelist, and frees RAM.
+            - **Refresh Rate**: choose Auto / 60 / 90 / 120Hz based on the display modes detected on your device.
+            - **Game Boost**: auto-detects installed games (CODM global/Garena/VNG/Warzone/CN prioritized), add custom games by package name, per-game toggles, **OS Downscale** via `cmd game downscale` (Off / 0.9x / 0.8x / 0.7x / 0.6x), **Apply Game Mode**, and **Compile AOT**.
+            - **Bottom tab bar**: 4 tabs — Home, Game, Tuning, Info.
+            - **Fine Tuning**: toggles for fast animations, blur off, Wi-Fi/Bluetooth scan off, and Fixed Performance Mode (off by default).
+            - **Live Summary**: active refresh rate, battery temperature & level, free RAM, active game count, and `cmd game` support on the ROM.
+            - **In-app Update Checker**: auto-checks GitHub Releases on every launch + manual **Check Update** button in the Info tab; update dialog, APK download via DownloadManager, and in-app install.
+            - **Push Notifications (FCM)**: release update notifications arrive even when the app is closed (topic `updates`, channel `flow_updates`, Android 13+ notification permission).
+            - **Automatic System Language**: follows the phone's locale — Bahasa Indonesia for `in`/`id`, English for every other country/locale.
+            - **CODM Anti-Stutter Tips** + honest notes for OPPO A53 (CPH2139 / Snapdragon 460 / ColorOS 12.1).
+            - **Backup & Restore Defaults**: every changed system setting is snapshotted first and can be restored.
+            - **Activity Log**: every Shizuku command result (✓ / ✗ / –) with expandable details.
+            - **No root required**: all system changes run through Shizuku (ADB shell, uid 2000).
 
-            ### Ukuran & checksum
+            ### File & Checksum
             - File: `${{ steps.pkg.outputs.apk }}` (${{ steps.pkg.outputs.size }})
             - SHA-256: `${{ steps.pkg.outputs.sha }}`
 
-            ### Cara pakai
-            1. Install Shizuku, start lewat Wireless Debugging / ADB.
-            2. Install APK ini, buka, lalu izinkan permintaan Shizuku.
-            3. Pilih game, tekan **SMOOTH 60**, lalu main.
+            ### How to Use
+            1. Install Shizuku and start it via Wireless Debugging or ADB.
+            2. Install this APK, open it, and allow the Shizuku permission request.
+            3. Go to the Game tab, pick your game, then press **SMOOTH 60** on the Home tab and play.
           draft: false
           prerelease: false
+
+      - name: Send FCM update notification
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::warning::Secret FIREBASE_SERVICE_ACCOUNT belum diset; notifikasi FCM dilewati."
+            exit 0
+          fi
+          WORK="$RUNNER_TEMP/fcm"
+          mkdir -p "$WORK"
+          FIRST=$(printf '%s' "$FIREBASE_SERVICE_ACCOUNT" | sed -e 's/^[[:space:]]*//' | head -c 1)
+          if [ "$FIRST" = "{" ]; then
+            printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$WORK/service-account.json"
+          else
+            printf '%s' "$FIREBASE_SERVICE_ACCOUNT" | base64 -d > "$WORK/service-account.json"
+          fi
+          node -e "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'))" "$WORK/service-account.json" \
+            || { echo "::error::Secret FIREBASE_SERVICE_ACCOUNT bukan JSON service account yang valid"; exit 1; }
+          cd "$WORK"
+          npm init -y >/dev/null 2>&1
+          npm install firebase-admin@13 --no-audit --no-fund >/dev/null 2>&1
+          cp "$GITHUB_WORKSPACE/.github/scripts/send_fcm_update.js" ./send_fcm_update.js
+          SERVICE_ACCOUNT="$WORK/service-account.json" RELEASE_TAG="$RELEASE_TAG" APP_VERSION="${RELEASE_TAG#v}" node send_fcm_update.js
