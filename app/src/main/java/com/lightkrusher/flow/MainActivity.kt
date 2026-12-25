@@ -293,6 +293,9 @@ class MainActivity : AppCompatActivity() {
                 )
             }
             val messaging = FirebaseMessaging.getInstance()
+            // v1.0.2 used the shared "updates" topic (also used by LIGHT-Zenith).
+            // Move this device to LIGHT-Flow's own topic so notifications don't cross apps.
+            messaging.unsubscribeFromTopic(FlowMessagingService.LEGACY_TOPIC)
             messaging.subscribeToTopic(FlowMessagingService.TOPIC_UPDATES)
             messaging.token.addOnSuccessListener { token ->
                 if (token.isNotBlank() && prefs.fcmToken != token) {

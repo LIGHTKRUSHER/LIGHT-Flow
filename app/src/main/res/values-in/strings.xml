@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LIGHT-Flow</string>
+    <string name="push_update_title">LIGHT-Flow %1$s tersedia</string>
+    <string name="push_update_body">Update baru udah rilis — buka app buat cek &amp; download.</string>
+</resources>

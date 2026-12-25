@@ -23,6 +23,7 @@ class FlowMessagingService : FirebaseMessagingService() {
         } catch (_: Throwable) {
         }
         try {
+            FirebaseMessaging.getInstance().unsubscribeFromTopic(LEGACY_TOPIC)
             FirebaseMessaging.getInstance().subscribeToTopic(TOPIC_UPDATES)
         } catch (_: Throwable) {
         }
@@ -31,20 +32,25 @@ class FlowMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
         val data = message.data
-        val title = message.notification?.title
-            ?: data["title"]
-            ?: L.t("Update LIGHT-Flow tersedia", "LIGHT-Flow update available")
-        val body = message.notification?.body
-            ?: data["body"]
-            ?: data["message"]
-            ?: return
+        val title = message.notification?.title?.takeIf { it.isNotBlank() }
+            ?: L.t(
+                data["title_id"] ?: data["title"] ?: "Update LIGHT-Flow tersedia",
+                data["title_en"] ?: data["title"] ?: "LIGHT-Flow update available"
+            )
+        val body = message.notification?.body?.takeIf { it.isNotBlank() }
+            ?: L.t(
+                data["body_id"] ?: data["body"] ?: data["message"] ?: "",
+                data["body_en"] ?: data["body"] ?: data["message"] ?: ""
+            )
+        if (body.isBlank()) return
         val tag = data["tag"] ?: "flow_push"
         showNotification(this, title, body, tag)
     }
 
     companion object {
         const val CHANNEL_ID = "flow_updates"
-        const val TOPIC_UPDATES = "updates"
+        const val TOPIC_UPDATES = "flow_updates"
+        const val LEGACY_TOPIC = "updates"
 
         fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return

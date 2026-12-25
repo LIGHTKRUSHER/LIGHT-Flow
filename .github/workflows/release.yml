@@ -100,8 +100,8 @@ jobs:
             - **Fine Tuning**: toggles for fast animations, blur off, Wi-Fi/Bluetooth scan off, and Fixed Performance Mode (off by default).
             - **Live Summary**: active refresh rate, battery temperature & level, free RAM, active game count, and `cmd game` support on the ROM.
             - **In-app Update Checker**: auto-checks GitHub Releases on every launch + manual **Check Update** button in the Info tab; update dialog, APK download via DownloadManager, and in-app install.
-            - **Push Notifications (FCM)**: release update notifications arrive even when the app is closed (topic `updates`, channel `flow_updates`, Android 13+ notification permission).
-            - **Automatic System Language**: follows the phone's locale — Bahasa Indonesia for `in`/`id`, English for every other country/locale.
+            - **Push Notifications (FCM)**: release update notifications arrive even when the app is closed, sent to LIGHT-Flow's own `flow_updates` topic (channel `flow_updates`, no longer shared with LIGHT-Zenith). Notification title/body automatically follow the phone's system language; Android 13+ notification permission.
+            - **Automatic System Language**: follows the phone's locale — Bahasa Indonesia for `in`/`id`, English for every other country/locale (UI, activity log, dialogs and push notifications).
             - **CODM Anti-Stutter Tips** + honest notes for OPPO A53 (CPH2139 / Snapdragon 460 / ColorOS 12.1).
             - **Backup & Restore Defaults**: every changed system setting is snapshotted first and can be restored.
             - **Activity Log**: every Shizuku command result (✓ / ✗ / –) with expandable details.

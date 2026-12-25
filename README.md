@@ -4,7 +4,7 @@ APK non-root (via **Shizuku**) buat bikin HP & game lebih mulus di 60Hz/60fps. D
 
 > Non-root Android app (powered by **Shizuku**) to make your phone and games smoother at 60Hz/60fps. Tuned for OPPO A53 (CPH2139 / Snapdragon 460 / ColorOS 12.1), works on Android 7+ (API 24).
 
-📦 Download APK: [GitHub Releases](../../releases) · 📱 Package: `com.lightkrusher.flow` · Versi terbaru: **v1.0.2**
+📦 Download APK: [GitHub Releases](../../releases) · 📱 Package: `com.lightkrusher.flow` · Versi terbaru: **v1.0.3**
 
 ---
 
@@ -19,7 +19,7 @@ APK non-root (via **Shizuku**) buat bikin HP & game lebih mulus di 60Hz/60fps. D
 - **Ringkasan Kondisi** — refresh rate aktif, suhu & level baterai, RAM bebas, jumlah game aktif, dan dukungan `cmd game` di ROM.
 - **Tips CODM Anti-Patah** — saran grafis & suhu buat HP kelas Snapdragon 460.
 - **Notifikasi Update (in-app)** — cek otomatis ke GitHub Releases tiap app dibuka + tombol **Cek Update** manual di tab Info; dialog update, download APK lewat DownloadManager, dan install langsung dari app.
-- **Push Notification (FCM)** — notifikasi update rilis/announcement dikirim ke topic `updates` (channel `flow_updates`), jadi tetap masuk walau app lagi ditutup; Android 13+ minta izin notifikasi sekali.
+- **Push Notification (FCM)** — notifikasi update rilis/announcement dikirim ke topic khusus `flow_updates` (channel `flow_updates`, nggak nyampur sama LIGHT-Zenith), teks judul/isi otomatis ikut bahasa HP, jadi tetap masuk walau app lagi ditutup; Android 13+ minta izin notifikasi sekali.
 - **Bahasa otomatis ikut sistem HP** — kalau bahasa HP Indonesia (`in`/`id`) UI pakai Bahasa Indonesia; kalau bahasa HP negara lain UI otomatis pakai English.
 - **Log Aktivitas** — hasil tiap perintah (✓ / ✗ / –) bisa dilihat detailnya.
 - **Backup & Restore Defaults** — setelan asli disimpan sebelum diubah dan bisa dikembalikan.
@@ -57,7 +57,7 @@ APK non-root (via **Shizuku**) buat bikin HP & game lebih mulus di 60Hz/60fps. D
 - **Live Summary** — active refresh rate, battery temperature & level, free RAM, active game count, and `cmd game` support on the ROM.
 - **Anti-Stutter CODM Tips** — graphics and thermal advice for Snapdragon 460-class phones.
 - **In-app Update Notification** — auto-checks GitHub Releases on every launch plus a manual **Check Update** button in the Info tab; shows an update dialog, downloads the APK via DownloadManager, and installs it from the app.
-- **Push Notifications (FCM)** — release/announcement pushes are sent to the `updates` topic (channel `flow_updates`), so they arrive even when the app is closed; Android 13+ asks for notification permission once.
+- **Push Notifications (FCM)** — release/announcement pushes go to LIGHT-Flow's own `flow_updates` topic (channel `flow_updates`, separate from LIGHT-Zenith); notification title/body follow the phone's system language and arrive even when the app is closed; Android 13+ asks for notification permission once.
 - **Automatic language following the phone** — Indonesian system language (`in`/`id`) shows Bahasa Indonesia; every other country/locale automatically gets English.
 - **Activity Log** — every command result (✓ / ✗ / –) with expandable details.
 - **Backup & Restore Defaults** — original settings are saved before any change and can be restored.
