@@ -55,11 +55,11 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putString("backup_settings", v).apply()
 
     var lastTitle: String
-        get() = sp.getString("last_title", "")
+        get() = sp.getString("last_title", "") ?: ""
         set(v) = sp.edit().putString("last_title", v).apply()
 
     var lastBody: String
-        get() = sp.getString("last_body", "")
+        get() = sp.getString("last_body", "") ?: ""
         set(v) = sp.edit().putString("last_body", v).apply()
 
     var lastOk: Int
