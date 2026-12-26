@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.os.BatteryManager
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -120,8 +121,62 @@ object FlowEngine {
 
     private fun runStep(label: String, cmd: String, timeoutMs: Long = 20000L, onProgress: (String) -> Unit): CmdResult {
         onProgress(label)
-        val r = Shell.exec(cmd, timeoutMs)
-        return CmdResult(label, cmd, r.ok, describe(r))
+        return try {
+            val r = Shell.exec(cmd, timeoutMs)
+            CmdResult(label, cmd, r.ok, describe(r))
+        } catch (t: Throwable) {
+            CmdResult(label, cmd, false, t.message ?: t.javaClass.simpleName)
+        }
+    }
+
+    private fun describeSkipped(r: Shell.Result): String {
+        val out = r.output.replace(Regex("\\s+"), " ").trim()
+        return if (out.isEmpty()) {
+            tt("Dilewati (nggak didukung / dibatasi ROM)", "Skipped (unsupported / restricted by ROM)")
+        } else {
+            tt("Dilewati: ", "Skipped: ") + out.take(240)
+        }
+    }
+
+    /** Optional tuning command: failures (e.g. SELinux-restricted debug.* props) are logged as skipped, never fatal. */
+    private fun runSoftStep(
+        label: String,
+        cmd: String,
+        onProgress: (String) -> Unit,
+        timeoutMs: Long = 20000L
+    ): CmdResult {
+        onProgress(label)
+        return try {
+            val r = Shell.exec(cmd, timeoutMs)
+            if (r.ok) CmdResult(label, cmd, true, describe(r))
+            else CmdResult(label, cmd, false, describeSkipped(r), skipped = true)
+        } catch (t: Throwable) {
+            CmdResult(label, cmd, false, t.message ?: t.javaClass.simpleName, skipped = true)
+        }
+    }
+
+    private fun isPackageInstalled(ctx: Context, pkg: String): Boolean = try {
+        ctx.packageManager.getPackageInfo(pkg, 0)
+        true
+    } catch (_: Throwable) {
+        false
+    }
+
+    private fun thirdPartyPackages(ctx: Context, exclude: Set<String>): List<String> {
+        val out = ArrayList<String>()
+        try {
+            val apps = ctx.packageManager.getInstalledApplications(0)
+            for (ai in apps) {
+                val pkg = ai.packageName
+                if (pkg.isBlank() || exclude.contains(pkg)) continue
+                if ((ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0) continue
+                if ((ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0) continue
+                out.add(pkg)
+            }
+        } catch (_: Throwable) {
+        }
+        out.sort()
+        return out
     }
 
     private fun put(table: String, key: String, value: String): String = "settings put $table $key $value"
@@ -129,7 +184,7 @@ object FlowEngine {
     private fun restoreValueCmd(ctx: Context, table: String, key: String, fallback: String?): Pair<String, String> {
         val map = parseBackup(Prefs(ctx).backup)
         val v = map["$table|$key"]
-        val label = "Restore $table/$key"
+        val label = tt("Kembalikan $table/$key", "Restore $table/$key")
         return when {
             v == null && fallback != null -> label to "settings put $table $key ${shQuote(fallback)}"
             v == null -> label to "settings delete $table $key"
@@ -216,7 +271,7 @@ object FlowEngine {
             out.add(
                 runStep(
                     tt("Prioritas aktif · ${g.name}", "Active priority · ${g.name}"),
-                    "cmd activity set-standby-bucket ${g.pkg} active",
+                    "am set-standby-bucket ${g.pkg} active",
                     15000L,
                     onProgress
                 )
@@ -228,6 +283,64 @@ object FlowEngine {
 
     // ------------------------------------------------------------------ actions
 
+    private fun surfacePacingSteps(onProgress: (String) -> Unit): List<CmdResult> {
+        val out = ArrayList<CmdResult>()
+        val soft = listOf(
+            tt("SurfaceFlinger latch unsignaled", "SurfaceFlinger latch unsignaled") to
+                "setprop debug.sf.latch_unsignaled 1",
+            tt("SurfaceFlinger disable backpressure", "SurfaceFlinger disable backpressure") to
+                "setprop debug.sf.disable_backpressure 1",
+            tt("SurfaceFlinger enable HWC VDS", "SurfaceFlinger enable HWC VDS") to
+                "setprop debug.sf.enable_hwc_vds 1",
+            tt("HWUI renderer OpenGL", "HWUI renderer OpenGL") to
+                "setprop debug.hwui.renderer opengl",
+            tt("Thermal service override status 0", "Thermal service override status 0") to
+                "cmd thermalservice override-status 0",
+            tt("Master sync otomatis OFF", "Master sync auto OFF") to
+                "cmd content set-master-sync-automatically false"
+        )
+        for ((label, cmd) in soft) {
+            out.add(runSoftStep(label, cmd, onProgress))
+        }
+        out.add(
+            runStep(
+                tt("Matikan heads-up notifikasi", "Disable heads-up notifications"),
+                "settings put global heads_up_notifications_enabled 0",
+                15000L,
+                onProgress
+            )
+        )
+        return out
+    }
+
+    private fun softFreezeSteps(
+        ctx: Context,
+        games: List<GameInfo>,
+        onProgress: (String) -> Unit
+    ): List<CmdResult> {
+        val out = ArrayList<CmdResult>()
+        val exclude = HashSet<String>()
+        exclude.add(ctx.packageName)
+        exclude.add("com.lightkrusher.flow")
+        exclude.add("moe.shizuku.privileged.api")
+        exclude.add("moe.shizuku.manager")
+        for (g in games) exclude.add(g.pkg)
+        val prefs = Prefs(ctx)
+        val frozen = LinkedHashSet<String>()
+        for (pkg in thirdPartyPackages(ctx, exclude)) {
+            val r = runStep(
+                tt("Soft-freeze latar · $pkg", "Soft-freeze background · $pkg"),
+                "am set-standby-bucket $pkg restricted",
+                15000L,
+                onProgress
+            )
+            out.add(r)
+            if (r.ok) frozen.add(pkg)
+        }
+        prefs.frozenApps = frozen
+        return out
+    }
+
     /** One-tap SMOOTH 60 preset. Updates prefs to match the applied state. */
     fun applySmooth(ctx: Context, games: List<GameInfo>, onProgress: (String) -> Unit = {}): RunReport {
         val prefs = Prefs(ctx)
@@ -236,6 +349,10 @@ object FlowEngine {
         prefs.animFast = true
         prefs.blurOff = true
         prefs.scanOff = true
+        prefs.smoothActive = true
+        prefs.thermalResetEngaged = false
+        prefs.frozenApps = emptySet()
+        ThermalGuardService.start(ctx)
 
         val caps = gameCapabilities()
         val steps = ArrayList<Pair<String, String>>()
@@ -262,8 +379,10 @@ object FlowEngine {
         for ((label, cmd) in steps) {
             results.add(runStep(label, cmd, 20000L, onProgress))
         }
+        results.addAll(surfacePacingSteps(onProgress))
         results.addAll(gameSteps(games, caps, prefs.gameDownscale, onProgress))
-        results.add(runStep(tt("Bebaskan RAM (kill background)", "Free RAM (kill background)"), "am kill-all", 20000L, onProgress))
+        prefs.activeGames = prefs.activeGames + games.map { it.pkg }
+        results.addAll(softFreezeSteps(ctx, games, onProgress))
         return RunReport(tt("SMOOTH 60 diterapkan", "SMOOTH 60 applied"), results)
     }
 
@@ -280,6 +399,7 @@ object FlowEngine {
         val caps = gameCapabilities()
         val prefs = Prefs(ctx)
         val results = gameSteps(games, caps, prefs.gameDownscale, onProgress)
+        prefs.activeGames = prefs.activeGames + games.map { it.pkg }
         return RunReport(tt("Game Mode diterapkan", "Game Mode applied"), results)
     }
 
@@ -415,17 +535,36 @@ object FlowEngine {
 
     fun restoreDefaults(ctx: Context, games: List<GameInfo>, onProgress: (String) -> Unit = {}): RunReport {
         val prefs = Prefs(ctx)
+        prefs.smoothActive = false
+        prefs.thermalResetEngaged = false
+        ThermalGuardService.stop(ctx)
         val backup = parseBackup(prefs.backup)
         val cmds = ArrayList<Pair<String, String>>()
+
+        // Module 1: Surface pacing / anti-stutter / background disturbance switches.
+        cmds.add(tt("SurfaceFlinger latch unsignaled off", "SurfaceFlinger latch unsignaled off") to
+            "setprop debug.sf.latch_unsignaled 0")
+        cmds.add(tt("SurfaceFlinger backpressure off", "SurfaceFlinger backpressure off") to
+            "setprop debug.sf.disable_backpressure 0")
+        cmds.add(tt("SurfaceFlinger HWC VDS off", "SurfaceFlinger HWC VDS off") to
+            "setprop debug.sf.enable_hwc_vds 0")
+        cmds.add(tt("HWUI renderer default", "HWUI renderer default") to
+            "setprop debug.hwui.renderer ''")
+        cmds.add(tt("Thermal service reset", "Thermal service reset") to
+            "cmd thermalservice reset")
+        cmds.add(tt("Master sync otomatis ON", "Master sync auto ON") to
+            "cmd content set-master-sync-automatically true")
+        cmds.add(tt("Nyalakan heads-up notifikasi", "Enable heads-up notifications") to
+            "settings put global heads_up_notifications_enabled 1")
 
         for ((t, k) in STATE_KEYS) {
             val key = "$t|$k"
             if (backup.isEmpty()) {
-                cmds.add("Reset $t/$k" to "settings delete $t $k")
+                cmds.add(tt("Reset $t/$k", "Reset $t/$k") to "settings delete $t $k")
             } else {
                 val v = backup[key]
                 cmds.add(
-                    "Restore $t/$k" to if (v.isNullOrBlank() || v == "null") {
+                    tt("Kembalikan $t/$k", "Restore $t/$k") to if (v.isNullOrBlank() || v == "null") {
                         "settings delete $t $k"
                     } else {
                         "settings put $t $k ${shQuote(v)}"
@@ -435,23 +574,48 @@ object FlowEngine {
         }
 
         val caps = gameCapabilities()
+        val restoreGames = LinkedHashSet<String>()
+        val names = HashMap<String, String>()
         for (g in games) {
+            restoreGames.add(g.pkg)
+            names[g.pkg] = g.name
+        }
+        for (pkg in prefs.activeGames) restoreGames.add(pkg)
+        for (pkg in restoreGames) {
+            if (!isPackageInstalled(ctx, pkg)) continue
+            val name = names[pkg] ?: pkg
             if (caps.contains("mode")) {
-                cmds.add("Game Mode standard · ${g.name}" to "cmd game mode standard ${g.pkg}")
+                cmds.add(tt("Game Mode standar · $name", "Game Mode standard · $name") to "cmd game mode standard $pkg")
             }
             if (caps.contains("downscale")) {
-                cmds.add("OS Downscale off · ${g.name}" to "cmd game downscale disable ${g.pkg}")
+                cmds.add(tt("OS Downscale nonaktif · $name", "OS Downscale off · $name") to "cmd game downscale disable $pkg")
             }
-            cmds.add(tt("Lepas Doze whitelist · ${g.name}", "Remove Doze whitelist · ${g.name}") to "cmd deviceidle whitelist -${g.pkg}")
+            cmds.add(tt("Bucket standby working_set · $name", "Standby bucket working_set · $name") to
+                "am set-standby-bucket $pkg working_set")
+            cmds.add(tt("Lepas Doze whitelist · $name", "Remove Doze whitelist · $name") to
+                "cmd deviceidle whitelist -$pkg")
+        }
+        for (pkg in prefs.frozenApps) {
+            if (pkg in restoreGames) continue
+            if (!isPackageInstalled(ctx, pkg)) continue
+            cmds.add(tt("Bucket standby working_set · $pkg", "Standby bucket working_set · $pkg") to
+                "am set-standby-bucket $pkg working_set")
         }
         if (prefs.fixedPerfApplied || prefs.fixedPerf) {
-            cmds.add("Fixed Performance Mode off" to "cmd power set-fixed-performance-mode-enabled false")
+            cmds.add(tt("Matikan Fixed Performance Mode", "Fixed Performance Mode off") to "cmd power set-fixed-performance-mode-enabled false")
         }
-        cmds.add("Adaptive power saver default" to "cmd power set-adaptive-power-saver-enabled true")
+        cmds.add(tt("Adaptive power saver ke default", "Adaptive power saver default") to "cmd power set-adaptive-power-saver-enabled true")
 
         val results = ArrayList<CmdResult>()
         for ((label, cmd) in cmds) {
-            results.add(runStep(label, cmd, 25000L, onProgress))
+            val soft = cmd.startsWith("setprop debug.") ||
+                cmd.startsWith("cmd thermalservice") ||
+                cmd.startsWith("cmd content set-master-sync")
+            if (soft) {
+                results.add(runSoftStep(label, cmd, onProgress, 25000L))
+            } else {
+                results.add(runStep(label, cmd, 25000L, onProgress))
+            }
         }
 
         prefs.refreshTarget = 0
@@ -461,6 +625,8 @@ object FlowEngine {
         prefs.fixedPerf = false
         prefs.fixedPerfApplied = false
         prefs.gameDownscale = 0
+        prefs.frozenApps = emptySet()
+        prefs.activeGames = emptySet()
         return RunReport("Restore Defaults", results)
     }
 

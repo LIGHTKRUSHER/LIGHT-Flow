@@ -26,6 +26,8 @@ object L {
     private val EN: Map<String, String> = mapOf(
         // Header / hero / tabs
         "Beranda" to "Home",
+        "Surface pacing • Game Mode performa • soft-freeze latar • Thermal Guard" to
+            "Surface pacing • Performance Game Mode • background soft-freeze • Thermal Guard",
         "Kunci 60Hz • Game Mode performa • animasi cepat • anti-blur • bebas RAM" to
             "Lock 60Hz • Performance Game Mode • fast animations • anti-blur • free RAM",
         "Paksa performa maksimal — HP lebih panas & boros. Default off." to
@@ -84,6 +86,9 @@ object L {
         "Kurangi scan Wi-Fi/Bluetooth" to "Reduce Wi-Fi/Bluetooth scanning",
         "Scan latar sering bikin ping naik-turun waktu main online." to
             "Background scans often make ping fluctuate while playing online.",
+        "Monitor FPS Asli & Suhu (Overlay)" to "Real Game FPS & Temp Monitor (Overlay)",
+        "Pill real FPS + suhu di atas game, tembus sentuhan. Butuh izin overlay." to
+            "Real FPS + temp pill over games, touch-through. Needs overlay permission.",
         "Nggak didukung ROM ini." to "Not supported by this ROM.",
         "Fine tune" to "Fine tune",
 

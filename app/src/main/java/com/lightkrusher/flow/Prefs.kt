@@ -78,6 +78,26 @@ class Prefs(context: Context) {
         get() = sp.getLong("last_time", 0L)
         set(v) = sp.edit().putLong("last_time", v).apply()
 
+    var smoothActive: Boolean
+        get() = sp.getBoolean("smooth_active", false)
+        set(v) = sp.edit().putBoolean("smooth_active", v).apply()
+
+    var thermalResetEngaged: Boolean
+        get() = sp.getBoolean("thermal_reset_engaged", false)
+        set(v) = sp.edit().putBoolean("thermal_reset_engaged", v).apply()
+
+    var frozenApps: Set<String>
+        get() = sp.getStringSet("frozen_apps", emptySet())?.toSet() ?: emptySet()
+        set(v) = sp.edit().putStringSet("frozen_apps", HashSet(v)).apply()
+
+    var activeGames: Set<String>
+        get() = sp.getStringSet("active_games", emptySet())?.toSet() ?: emptySet()
+        set(v) = sp.edit().putStringSet("active_games", HashSet(v)).apply()
+
+    var overlayEnabled: Boolean
+        get() = sp.getBoolean("overlay_enabled", false)
+        set(v) = sp.edit().putBoolean("overlay_enabled", v).apply()
+
     // ---- app update state ----
 
     var fcmToken: String

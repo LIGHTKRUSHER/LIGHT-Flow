@@ -97,8 +97,8 @@ class MainActivity : AppCompatActivity() {
 
     private val heroSubtitleDefault: String
         get() = L.t(
-            "Kunci 60Hz • Game Mode performa • animasi cepat • anti-blur • bebas RAM",
-            "Lock 60Hz • Performance Game Mode • fast animations • anti-blur • free RAM"
+            "Surface pacing • Game Mode performa • soft-freeze latar • Thermal Guard",
+            "Surface pacing • Performance Game Mode • background soft-freeze • Thermal Guard"
         )
     private val fixedPerfDesc: String
         get() = L.t(
@@ -129,6 +129,7 @@ class MainActivity : AppCompatActivity() {
     private var updateChecking = false
     private var inForeground = false
     private var installAfterPermission = false
+    private var pendingOverlayStart = false
     private var bannerView: View? = null
     private val bannerHandler = Handler(Looper.getMainLooper())
     private val bannerHideRunnable = Runnable { hideBanner() }
@@ -226,7 +227,33 @@ class MainActivity : AppCompatActivity() {
         }
         checkPendingUpdateDownload()
         if (prefs.updateReadyPending) showUpdateReadyDialog()
+        handleOverlayOnResume()
+        if (prefs.smoothActive) ThermalGuardService.start(applicationContext)
         refreshStatusAsync()
+    }
+
+    private fun handleOverlayOnResume() {
+        if (pendingOverlayStart) {
+            pendingOverlayStart = false
+            if (Settings.canDrawOverlays(this)) {
+                prefs.overlayEnabled = true
+                FpsOverlayService.start(applicationContext)
+                toast(L.t("Overlay FPS aktif", "FPS overlay enabled"))
+            } else {
+                prefs.overlayEnabled = false
+                FpsOverlayService.stop(applicationContext)
+                toast(L.t("Izin overlay ditolak", "Overlay permission denied"))
+            }
+            syncControls()
+        } else if (prefs.overlayEnabled) {
+            if (Settings.canDrawOverlays(this)) {
+                FpsOverlayService.start(applicationContext)
+            } else {
+                prefs.overlayEnabled = false
+                FpsOverlayService.stop(applicationContext)
+                syncControls()
+            }
+        }
     }
 
     override fun onPause() {
@@ -868,6 +895,12 @@ class MainActivity : AppCompatActivity() {
         addSwitchRow(card, "anim_fast", "Animasi cepat 0.5x", "Transisi UI kerasa lebih ngebut.")
         addSwitchRow(card, "blur_off", "Matikan blur jendela", "Ngurangi beban GPU buat efek blur.")
         addSwitchRow(card, "scan_off", "Kurangi scan Wi-Fi/Bluetooth", "Scan latar sering bikin ping naik-turun waktu main online.")
+        addSwitchRow(
+            card,
+            "overlay_monitor",
+            "Monitor FPS Asli & Suhu (Overlay)",
+            "Pill real FPS + suhu di atas game, tembus sentuhan. Butuh izin overlay."
+        )
         addSwitchRow(card, "fixed_perf", "Fixed Performance Mode", fixedPerfDesc, last = true)
         card.addView(
             makeText(
@@ -1094,6 +1127,7 @@ class MainActivity : AppCompatActivity() {
         switches["anim_fast"]?.isChecked = prefs.animFast
         switches["blur_off"]?.isChecked = prefs.blurOff
         switches["scan_off"]?.isChecked = prefs.scanOff
+        switches["overlay_monitor"]?.isChecked = prefs.overlayEnabled
         switches["fixed_perf"]?.isChecked = prefs.fixedPerf
         suppressSwitch = false
         applyFixedPerfAvailability()
@@ -1325,7 +1359,7 @@ class MainActivity : AppCompatActivity() {
             }
             peak != null && peak > 0 -> {
                 statRefreshValue.text = "${peak}Hz"
-                statRefreshSub.text = L.tr("Target (setting)")
+                statRefreshSub.text = L.t("Target (setelan)", "Target (setting)")
             }
             prefs.refreshTarget > 0 -> {
                 statRefreshValue.text = "${prefs.refreshTarget}Hz"
@@ -1462,6 +1496,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onToggle(key: String, checked: Boolean) {
+        if (key == "overlay_monitor") {
+            handleOverlayToggle(checked)
+            return
+        }
         if (busy) {
             toast("Masih ada proses jalan, tunggu sebentar…")
             syncControls()
@@ -1472,6 +1510,43 @@ class MainActivity : AppCompatActivity() {
                 FlowEngine.applyToggle(applicationContext, key, checked, prog)
             }
         }
+    }
+
+    private fun handleOverlayToggle(on: Boolean) {
+        if (on) {
+            if (!Settings.canDrawOverlays(this)) {
+                pendingOverlayStart = true
+                prefs.overlayEnabled = false
+                syncControls()
+                try {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                    toast(
+                        L.t(
+                            "Izinkan 'Tampilkan di atas aplikasi lain' buat overlay FPS.",
+                            "Allow 'Display over other apps' for the FPS overlay."
+                        )
+                    )
+                } catch (t: Throwable) {
+                    pendingOverlayStart = false
+                    toast(L.t("Nggak bisa buka setelan overlay", "Couldn't open overlay settings"))
+                }
+                return
+            }
+            prefs.overlayEnabled = true
+            FpsOverlayService.start(applicationContext)
+            toast(L.t("Overlay FPS aktif", "FPS overlay enabled"))
+        } else {
+            pendingOverlayStart = false
+            prefs.overlayEnabled = false
+            FpsOverlayService.stop(applicationContext)
+            toast(L.t("Overlay FPS nonaktif", "FPS overlay disabled"))
+        }
+        syncControls()
     }
 
     private fun toggleTitle(key: String, on: Boolean): String = when (key) {
@@ -1507,8 +1582,8 @@ class MainActivity : AppCompatActivity() {
                 .setTitle("EXTREME 60")
                 .setMessage(
                     L.t(
-                        "Buat: $names\n\n• OS Downscale 0.3x (paling pixel, paling ringan GPU)\n• Fixed Performance Mode ON\n• Game Mode performance + prioritas aktif + doze whitelist\n• Animasi 0.5x, blur off, scan off, kunci layar 60Hz, bebas RAM\n\nBisa bikin HP lebih panas/boros. FPS tetap tergantung CODM & thermal HP. Lanjut?",
-                        "For: $names\n\n• OS Downscale 0.3x (most pixelated, lightest GPU load)\n• Fixed Performance Mode ON\n• Performance Game Mode + active priority + doze whitelist\n• Animations 0.5x, blur off, scan off, 60Hz lock, free RAM\n\nMight make the phone hotter / drain faster. FPS still depends on CODM & phone thermals. Continue?"
+                        "Buat: $names\n\n• OS Downscale 0.3x (paling pixel, paling ringan GPU)\n• Fixed Performance Mode ON\n• Surface pacing + thermal override + blokir heads-up\n• Game Mode performance + prioritas aktif + doze whitelist\n• Soft-freeze aplikasi latar (restricted bucket, tanpa force-stop)\n• Animasi 0.5x, blur off, scan off, kunci layar 60Hz, Thermal Guard ON\n\nBisa bikin HP lebih panas/boros. FPS tetap tergantung CODM & thermal HP. Lanjut?",
+                        "For: $names\n\n• OS Downscale 0.3x (most pixelated, lightest GPU load)\n• Fixed Performance Mode ON\n• Surface pacing + thermal override + heads-up off\n• Performance Game Mode + active priority + doze whitelist\n• Soft-freeze background apps (restricted bucket, no force-stop)\n• Animations 0.5x, blur off, scan off, 60Hz lock, Thermal Guard ON\n\nMight make the phone hotter / drain faster. FPS still depends on CODM & phone thermals. Continue?"
                     )
                 )
                 .setPositiveButton(L.tr("Mulai")) { _, _ ->
@@ -1578,8 +1653,8 @@ class MainActivity : AppCompatActivity() {
                 .setTitle(L.tr("Restore Defaults?"))
                 .setMessage(
                     L.t(
-                        "Setelan yang diubah LIGHT-Flow (refresh rate, animasi, blur, scan, game mode, OS downscale, doze whitelist, fixed performance) dikembalikan ke kondisi sebelum app ini mengubahnya.",
-                        "Settings changed by LIGHT-Flow (refresh rate, animations, blur, scanning, game mode, OS downscale, doze whitelist, fixed performance) will be restored to their state before this app touched them."
+                        "Setelan yang diubah LIGHT-Flow (refresh rate, animasi, blur, scan, game mode, OS downscale, doze whitelist, fixed performance, surface pacing, thermal override, heads-up, soft-freeze standby bucket) dikembalikan ke kondisi normal. Thermal Guard juga dimatikan.",
+                        "Settings changed by LIGHT-Flow (refresh rate, animations, blur, scanning, game mode, OS downscale, doze whitelist, fixed performance, surface pacing, thermal override, heads-up, soft-freeze standby buckets) will be restored to normal. Thermal Guard is stopped as well."
                     )
                 )
                 .setPositiveButton(L.tr("Restore")) { _, _ ->
@@ -1620,6 +1695,11 @@ class MainActivity : AppCompatActivity() {
                 heroSubtitle.text = heroSubtitleDefault
                 syncControls()
                 updateLastCard()
+                if (prefs.smoothActive) {
+                    ThermalGuardService.start(applicationContext)
+                } else {
+                    ThermalGuardService.stop(applicationContext)
+                }
                 if (dialogMode || report.failCount > 0) {
                     showResultDialog(report)
                 } else {
