@@ -100,6 +100,8 @@ object L {
             "Close chat/other apps before playing and keep Wi-Fi stable — unstable signal causes rubber-banding, not FPS drops.",
         "Fixed Performance Mode bikin panas lebih cepat di Snapdragon 460, jadi default-nya off. Nyalain cuma kalau HP adem dan lagi butuh dorongan ekstra." to
             "Fixed Performance Mode heats up faster on Snapdragon 460, so it's off by default. Only enable it when the phone is cool and you need extra push.",
+        "Drop pas war / lihat musuh biasanya beban efek & partikel (CPU/GPU), bukan cuma resolusi. Di CODM matikan juga Real-time Shadows, Ragdoll, dan efek tambahan; di ColorOS nyalain Battery › High performance mode + Game Assistant › Performance/Esports mode." to
+            "FPS drops during a fight / seeing enemies are usually effects & particle load (CPU/GPU), not just resolution. In CODM also turn off Real-time Shadows, Ragdoll, and extra effects; on ColorOS enable Battery › High performance mode + Game Assistant › Performance/Esports mode.",
         "Catatan jujur" to "Honest note",
         "OPPO A53 (Snapdragon 460, RAM 4/6 GB) emang bukan kelas 60fps stabil buat CODM. Shizuku nggak bisa ubah governor CPU/GPU kayak root. LIGHT-Flow bantu kurangi stutter: frame pacing, RAM, Game Mode, blur, animasi, dan downscale OS. Hasil tiap HP bisa beda." to
             "OPPO A53 (Snapdragon 460, 4/6 GB RAM) isn't a stable-60fps CODM device. Shizuku can't change CPU/GPU governors like root. LIGHT-Flow helps reduce stutter: frame pacing, RAM, Game Mode, blur, animations, and OS downscale. Results vary by phone.",

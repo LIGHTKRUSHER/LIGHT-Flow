@@ -4,7 +4,7 @@ APK non-root (via **Shizuku**) buat bikin HP & game lebih mulus di 60Hz/60fps. D
 
 > Non-root Android app (powered by **Shizuku**) to make your phone and games smoother at 60Hz/60fps. Tuned for OPPO A53 (CPH2139 / Snapdragon 460 / ColorOS 12.1), works on Android 7+ (API 24).
 
-📦 Download APK: [GitHub Releases](../../releases) · 📱 Package: `com.lightkrusher.flow` · Versi terbaru: **v1.0.5**
+📦 Download APK: [GitHub Releases](../../releases) · 📱 Package: `com.lightkrusher.flow` · Versi terbaru: **v1.0.6**
 
 ---
 

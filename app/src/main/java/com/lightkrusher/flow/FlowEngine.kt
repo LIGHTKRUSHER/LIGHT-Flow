@@ -249,6 +249,10 @@ object FlowEngine {
         steps.add(tt("Kurangi scan Wi-Fi", "Reduce Wi-Fi scanning") to put("global", "wifi_scan_always_enabled", "0"))
         steps.add(tt("Kurangi scan Bluetooth", "Reduce Bluetooth scanning") to put("global", "ble_scan_always_enabled", "0"))
         steps.add(tt("Matikan hemat baterai", "Turn off battery saver") to put("global", "low_power", "0"))
+        steps.add(
+            tt("Matikan adaptive power saver", "Disable adaptive power saver") to
+                "cmd power set-adaptive-power-saver-enabled false"
+        )
         if (prefs.fixedPerf) {
             prefs.fixedPerfApplied = true
             steps.add("Fixed Performance Mode" to "cmd power set-fixed-performance-mode-enabled true")
@@ -443,6 +447,7 @@ object FlowEngine {
         if (prefs.fixedPerfApplied || prefs.fixedPerf) {
             cmds.add("Fixed Performance Mode off" to "cmd power set-fixed-performance-mode-enabled false")
         }
+        cmds.add("Adaptive power saver default" to "cmd power set-adaptive-power-saver-enabled true")
 
         val results = ArrayList<CmdResult>()
         for ((label, cmd) in cmds) {

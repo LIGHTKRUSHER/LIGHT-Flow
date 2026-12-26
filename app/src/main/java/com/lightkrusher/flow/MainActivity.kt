@@ -869,6 +869,26 @@ class MainActivity : AppCompatActivity() {
         addSwitchRow(card, "blur_off", "Matikan blur jendela", "Ngurangi beban GPU buat efek blur.")
         addSwitchRow(card, "scan_off", "Kurangi scan Wi-Fi/Bluetooth", "Scan latar sering bikin ping naik-turun waktu main online.")
         addSwitchRow(card, "fixed_perf", "Fixed Performance Mode", fixedPerfDesc, last = true)
+        card.addView(
+            makeText(
+                L.t(
+                    "Buka setelan baterai (High performance mode) ›",
+                    "Open battery settings (High performance mode) ›"
+                ),
+                12f,
+                color(R.color.flow_cyan),
+                bold = true
+            ).apply {
+                setPadding(0, dp(10), 0, 0)
+                setOnClickListener {
+                    try {
+                        startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
+                    } catch (t: Throwable) {
+                        toast(L.t("Nggak bisa buka setelan baterai", "Couldn't open battery settings"))
+                    }
+                }
+            }
+        )
         return card
     }
 
@@ -917,7 +937,8 @@ class MainActivity : AppCompatActivity() {
             "Downscale 60% udah bantu; kalau masih patah, coba turunin lagi ke level paling ringan atau pakai OS Downscale 0.8x–0.7x di atas.",
             "Main di ruangan sejuk / dekat kipas dan jangan sambil ngecas. Kalau suhu baterai 40°C+, HP bakal throttle dan FPS drop.",
             "Tutup chat/aplikasi lain sebelum main, dan pastikan Wi-Fi stabil — sinyal naik-turun bikin gerakan rubber-band, bukan FPS drop.",
-            "Fixed Performance Mode bikin panas lebih cepat di Snapdragon 460, jadi default-nya off. Nyalain cuma kalau HP adem dan lagi butuh dorongan ekstra."
+            "Fixed Performance Mode bikin panas lebih cepat di Snapdragon 460, jadi default-nya off. Nyalain cuma kalau HP adem dan lagi butuh dorongan ekstra.",
+            "Drop pas war / lihat musuh biasanya beban efek & partikel (CPU/GPU), bukan cuma resolusi. Di CODM matikan juga Real-time Shadows, Ragdoll, dan efek tambahan; di ColorOS nyalain Battery › High performance mode + Game Assistant › Performance/Esports mode."
         )
         for (t in tips) {
             val row = LinearLayout(this).apply {
