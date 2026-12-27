@@ -218,11 +218,19 @@ object FlowEngine {
 
     // ------------------------------------------------------------------ game section
 
+    private fun currentForeground(ctx: Context): String? = try {
+        Foreground.currentPackage(ctx)
+    } catch (_: Throwable) {
+        null
+    }
+
     private fun gameSteps(
         games: List<GameInfo>,
         caps: Set<String>,
         downscale: Int,
-        onProgress: (String) -> Unit
+        onProgress: (String) -> Unit,
+        skipDownscale: Boolean = false,
+        onScreenPkg: String? = null
     ): List<CmdResult> {
         val out = ArrayList<CmdResult>()
         if (games.isEmpty()) {
@@ -259,14 +267,26 @@ object FlowEngine {
                 out.add(runStep("FPS override 60 · ${g.name}", "cmd game fps 60 ${g.pkg}", 20000L, onProgress))
             }
             if (downscale > 0 && caps.contains("downscale")) {
-                out.add(
-                    runStep(
-                        "OS Downscale ${ratioString(downscale)}x · ${g.name}",
-                        "cmd game downscale ${ratioString(downscale)} ${g.pkg}",
-                        20000L,
-                        onProgress
-                    )
-                )
+                val cmd = "cmd game downscale ${ratioString(downscale)} ${g.pkg}"
+                val label = "OS Downscale ${ratioString(downscale)}x · ${g.name}"
+                if (skipDownscale || onScreenPkg == g.pkg) {
+                    if (!skipDownscale && onScreenPkg == g.pkg) {
+                        out.add(
+                            CmdResult(
+                                label,
+                                cmd,
+                                false,
+                                tt(
+                                    "Game lagi di layar — downscale dilewati biar game nggak ditutup sistem",
+                                    "Game is on screen — downscale skipped so the system doesn't close it"
+                                ),
+                                skipped = true
+                            )
+                        )
+                    }
+                } else {
+                    out.add(runStep(label, cmd, 20000L, onProgress))
+                }
             }
             out.add(
                 runStep(
@@ -342,7 +362,12 @@ object FlowEngine {
     }
 
     /** One-tap SMOOTH 60 preset. Updates prefs to match the applied state. */
-    fun applySmooth(ctx: Context, games: List<GameInfo>, onProgress: (String) -> Unit = {}): RunReport {
+    fun applySmooth(
+        ctx: Context,
+        games: List<GameInfo>,
+        onProgress: (String) -> Unit = {},
+        skipDownscale: Boolean = false
+    ): RunReport {
         val prefs = Prefs(ctx)
         ensureBackup(ctx)
         prefs.refreshTarget = PRESET_REFRESH
@@ -380,7 +405,7 @@ object FlowEngine {
             results.add(runStep(label, cmd, 20000L, onProgress))
         }
         results.addAll(surfacePacingSteps(onProgress))
-        results.addAll(gameSteps(games, caps, prefs.gameDownscale, onProgress))
+        results.addAll(gameSteps(games, caps, prefs.gameDownscale, onProgress, skipDownscale, currentForeground(ctx)))
         prefs.activeGames = prefs.activeGames + games.map { it.pkg }
         results.addAll(softFreezeSteps(ctx, games, onProgress))
         return RunReport(tt("SMOOTH 60 diterapkan", "SMOOTH 60 applied"), results)
@@ -440,7 +465,10 @@ object FlowEngine {
             results.add(runStep(label, cmd, 20000L, onProgress))
         }
         results.addAll(surfacePacingSteps(onProgress))
-        results.addAll(gameSteps(listOf(game), caps, profile.downscale, onProgress))
+        // Never run `cmd game downscale` here: the game is already on screen and ColorOS
+        // kills a running app when its downscale override changes. The profile's downscale
+        // is pre-applied before launch by applyAutoDownscales().
+        results.addAll(gameSteps(listOf(game), caps, profile.downscale, onProgress, skipDownscale = true))
         results.addAll(softFreezeSteps(ctx, listOf(game), onProgress))
         val title = L.t(
             "Auto Mode · ${game.name} · ${if (profile.isExtreme) "EXTREME" else "SMOOTH"} 60",
@@ -452,7 +480,7 @@ object FlowEngine {
     fun applyGameMode(ctx: Context, games: List<GameInfo>, onProgress: (String) -> Unit = {}): RunReport {
         val caps = gameCapabilities()
         val prefs = Prefs(ctx)
-        val results = gameSteps(games, caps, prefs.gameDownscale, onProgress)
+        val results = gameSteps(games, caps, prefs.gameDownscale, onProgress, onScreenPkg = currentForeground(ctx))
         prefs.activeGames = prefs.activeGames + games.map { it.pkg }
         return RunReport(tt("Game Mode diterapkan", "Game Mode applied"), results)
     }
@@ -566,6 +594,92 @@ object FlowEngine {
         return RunReport(title, results)
     }
 
+    /**
+     * Pre-applies each selected game's Auto Mode profile downscale. Must only run while
+     * the game is off screen: ColorOS kills a running app when its downscale override
+     * changes (`PlatformCompat overrides`), so a game that is currently on screen is
+     * skipped here (`cmd game downscale` is never called mid-game).
+     */
+    fun applyAutoDownscales(ctx: Context, onProgress: (String) -> Unit = {}): RunReport {
+        val prefs = Prefs(ctx)
+        val caps = gameCapabilities()
+        val selected = Games.selectedGames(ctx, prefs)
+        val results = ArrayList<CmdResult>()
+        val title = tt("Downscale Auto Mode", "Auto Mode downscale")
+        if (!caps.contains("downscale")) {
+            results.add(
+                CmdResult(
+                    title,
+                    "cmd game downscale",
+                    false,
+                    tt("cmd game downscale tidak tersedia di ROM ini", "cmd game downscale is not available on this ROM"),
+                    skipped = true
+                )
+            )
+            return RunReport(title, results)
+        }
+        val onScreen = Foreground.currentPackage(ctx)
+        for (g in selected) {
+            val p = prefs.gameProfile(g.pkg)
+            val cmd = if (p.downscale <= 0) {
+                "cmd game downscale disable ${g.pkg}"
+            } else {
+                "cmd game downscale ${ratioString(p.downscale)} ${g.pkg}"
+            }
+            val label = if (p.downscale <= 0) {
+                "OS Downscale Auto off · ${g.name}"
+            } else {
+                "OS Downscale Auto ${ratioString(p.downscale)}x · ${g.name}"
+            }
+            if (onScreen == g.pkg) {
+                val name = L.t(
+                    "Game masih di layar — downscale dilewati biar game nggak ditutup sistem",
+                    "Game is still on screen — downscale skipped so the system doesn't close it"
+                )
+                results.add(CmdResult(label, cmd, false, name, skipped = true))
+            } else {
+                results.add(runStep(label, cmd, 20000L, onProgress))
+            }
+        }
+        return RunReport(title, results)
+    }
+
+    /** Restores the manual global downscale (or disables it) without killing the game on screen. */
+    fun restoreManualDownscale(
+        ctx: Context,
+        games: List<GameInfo>,
+        percent: Int,
+        onProgress: (String) -> Unit = {}
+    ): RunReport {
+        val caps = gameCapabilities()
+        val results = ArrayList<CmdResult>()
+        val title = if (percent <= 0) "OS Downscale: Off" else "OS Downscale: ${ratioString(percent)}x"
+        if (games.isEmpty() || !caps.contains("downscale")) return RunReport(title, results)
+        val onScreen = Foreground.currentPackage(ctx)
+        for (g in games) {
+            val cmd = if (percent <= 0) {
+                "cmd game downscale disable ${g.pkg}"
+            } else {
+                "cmd game downscale ${ratioString(percent)} ${g.pkg}"
+            }
+            val label = if (percent <= 0) {
+                "OS Downscale off · ${g.name}"
+            } else {
+                "OS Downscale ${ratioString(percent)}x · ${g.name}"
+            }
+            if (onScreen == g.pkg) {
+                val name = L.t(
+                    "Game masih di layar — downscale manual dilewati biar game nggak ditutup sistem",
+                    "Game is still on screen — manual downscale skipped so the system doesn't close it"
+                )
+                results.add(CmdResult(label, cmd, false, name, skipped = true))
+            } else {
+                results.add(runStep(label, cmd, 20000L, onProgress))
+            }
+        }
+        return RunReport(title, results)
+    }
+
     fun compileGames(ctx: Context, games: List<GameInfo>, onProgress: (String) -> Unit = {}): RunReport {
         if (games.isEmpty()) {
             return RunReport(
@@ -587,7 +701,12 @@ object FlowEngine {
         return RunReport(tt("Compile AOT selesai", "AOT compile finished"), results)
     }
 
-    fun restoreDefaults(ctx: Context, games: List<GameInfo>, onProgress: (String) -> Unit = {}): RunReport {
+    fun restoreDefaults(
+        ctx: Context,
+        games: List<GameInfo>,
+        onProgress: (String) -> Unit = {},
+        skipGameDownscale: Boolean = false
+    ): RunReport {
         val prefs = Prefs(ctx)
         prefs.smoothActive = false
         prefs.thermalResetEngaged = false
@@ -635,13 +754,14 @@ object FlowEngine {
             names[g.pkg] = g.name
         }
         for (pkg in prefs.activeGames) restoreGames.add(pkg)
+        val fgPkg = if (caps.contains("downscale") && !skipGameDownscale) currentForeground(ctx) else null
         for (pkg in restoreGames) {
             if (!isPackageInstalled(ctx, pkg)) continue
             val name = names[pkg] ?: pkg
             if (caps.contains("mode")) {
                 cmds.add(tt("Game Mode standar · $name", "Game Mode standard · $name") to "cmd game mode standard $pkg")
             }
-            if (caps.contains("downscale")) {
+            if (caps.contains("downscale") && !skipGameDownscale && fgPkg != pkg) {
                 cmds.add(tt("OS Downscale nonaktif · $name", "OS Downscale off · $name") to "cmd game downscale disable $pkg")
             }
             cmds.add(tt("Bucket standby working_set · $name", "Standby bucket working_set · $name") to

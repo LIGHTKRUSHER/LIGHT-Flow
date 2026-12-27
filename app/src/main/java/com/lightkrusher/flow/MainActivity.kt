@@ -303,6 +303,12 @@ class MainActivity : AppCompatActivity() {
     private fun ensureAutoModeService() {
         if (prefs.autoModeEnabled && Shell.granted()) {
             AutoModeService.start(applicationContext)
+            executor.execute {
+                try {
+                    FlowEngine.applyAutoDownscales(applicationContext)
+                } catch (_: Throwable) {
+                }
+            }
         }
     }
 
@@ -1976,6 +1982,9 @@ class MainActivity : AppCompatActivity() {
         executor.execute {
             try {
                 Foreground.ensureUsageAccess(applicationContext)
+                // Pre-apply each game's profile downscale while no game is on screen;
+                // applying it while the game runs makes ColorOS kill the game.
+                FlowEngine.applyAutoDownscales(applicationContext)
             } catch (_: Throwable) {
             }
         }
@@ -2054,6 +2063,14 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton(L.tr("Simpan")) { _, _ ->
                 prefs.saveGameProfile(g.pkg, profile)
                 renderGames()
+                if (prefs.autoModeEnabled && Shell.granted()) {
+                    executor.execute {
+                        try {
+                            FlowEngine.applyAutoDownscales(applicationContext)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
             }
             .setNegativeButton(L.tr("Batal"), null)
             .create()

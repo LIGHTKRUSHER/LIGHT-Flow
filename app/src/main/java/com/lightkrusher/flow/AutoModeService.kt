@@ -290,8 +290,12 @@ class AutoModeService : Service() {
         val game = prefs.autoAppliedGame
         val snapshot = prefs.autoPrevState
         if (game == null && snapshot == null) return
+        val autoStillOn = prefs.autoModeEnabled
         try {
-            val report = FlowEngine.restoreDefaults(applicationContext, emptyList())
+            // Never touch `cmd game downscale` here: the game process may still be alive and
+            // ColorOS kills it on any downscale override change. Profile downscales stay as
+            // pre-applied while Auto Mode is on; they are reset when Auto Mode is switched off.
+            val report = FlowEngine.restoreDefaults(applicationContext, emptyList(), skipGameDownscale = true)
             Log.d(TAG, "restored ${game ?: "-"} ok=${report.okCount} fail=${report.failCount} skip=${report.skippedCount}")
         } catch (t: Throwable) {
             Log.w(TAG, "restore failed", t)
@@ -308,7 +312,7 @@ class AutoModeService : Service() {
                 prefs.gameDownscale = o.optInt("gameDownscale", 0)
                 val selected = Games.selectedGames(applicationContext, prefs)
                 if (o.optBoolean("smoothActive", false)) {
-                    FlowEngine.applySmooth(applicationContext, selected)
+                    FlowEngine.applySmooth(applicationContext, selected, skipDownscale = true)
                     Log.d(TAG, "manual SMOOTH 60 re-applied after game session")
                 } else {
                     if (prefs.animFast) FlowEngine.applyToggle(applicationContext, "anim_fast", true)
@@ -316,10 +320,11 @@ class AutoModeService : Service() {
                     if (prefs.scanOff) FlowEngine.applyToggle(applicationContext, "scan_off", true)
                     if (prefs.fixedPerf) FlowEngine.applyToggle(applicationContext, "fixed_perf", true)
                     if (prefs.refreshTarget > 0) FlowEngine.setRefresh(applicationContext, prefs.refreshTarget)
-                    if (prefs.gameDownscale > 0 && selected.isNotEmpty()) {
-                        FlowEngine.setGameDownscale(applicationContext, selected, prefs.gameDownscale)
-                    }
                     Log.d(TAG, "manual toggles re-applied after game session")
+                }
+                if (!autoStillOn && selected.isNotEmpty()) {
+                    val report = FlowEngine.restoreManualDownscale(applicationContext, selected, prefs.gameDownscale)
+                    Log.d(TAG, "manual downscale restored ok=${report.okCount} skip=${report.skippedCount}")
                 }
             }
         } catch (t: Throwable) {
