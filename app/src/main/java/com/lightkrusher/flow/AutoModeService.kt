@@ -262,6 +262,7 @@ class AutoModeService : Service() {
         o.put("scanOff", prefs.scanOff)
         o.put("fixedPerf", prefs.fixedPerf)
         o.put("gameDownscale", prefs.gameDownscale)
+        o.put("smoothActive", prefs.smoothActive)
         return o.toString()
     }
 
@@ -295,7 +296,7 @@ class AutoModeService : Service() {
         } catch (t: Throwable) {
             Log.w(TAG, "restore failed", t)
         }
-        // Put the user's manual toggles back (they were only borrowed for the game session).
+        // Put the user's manual state back (it was only borrowed for the game session).
         try {
             if (!snapshot.isNullOrBlank()) {
                 val o = JSONObject(snapshot)
@@ -305,6 +306,21 @@ class AutoModeService : Service() {
                 prefs.scanOff = o.optBoolean("scanOff", false)
                 prefs.fixedPerf = o.optBoolean("fixedPerf", false)
                 prefs.gameDownscale = o.optInt("gameDownscale", 0)
+                val selected = Games.selectedGames(applicationContext, prefs)
+                if (o.optBoolean("smoothActive", false)) {
+                    FlowEngine.applySmooth(applicationContext, selected)
+                    Log.d(TAG, "manual SMOOTH 60 re-applied after game session")
+                } else {
+                    if (prefs.animFast) FlowEngine.applyToggle(applicationContext, "anim_fast", true)
+                    if (prefs.blurOff) FlowEngine.applyToggle(applicationContext, "blur_off", true)
+                    if (prefs.scanOff) FlowEngine.applyToggle(applicationContext, "scan_off", true)
+                    if (prefs.fixedPerf) FlowEngine.applyToggle(applicationContext, "fixed_perf", true)
+                    if (prefs.refreshTarget > 0) FlowEngine.setRefresh(applicationContext, prefs.refreshTarget)
+                    if (prefs.gameDownscale > 0 && selected.isNotEmpty()) {
+                        FlowEngine.setGameDownscale(applicationContext, selected, prefs.gameDownscale)
+                    }
+                    Log.d(TAG, "manual toggles re-applied after game session")
+                }
             }
         } catch (t: Throwable) {
             Log.w(TAG, "snapshot restore failed", t)
