@@ -24,7 +24,7 @@ private object TileRunner {
             } finally {
                 Handler(Looper.getMainLooper()).post {
                     try {
-                        service.updateTile()
+                        service.qsTile?.updateTile()
                     } catch (_: Throwable) {
                     }
                 }
