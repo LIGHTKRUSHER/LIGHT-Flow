@@ -130,6 +130,25 @@ jobs:
           draft: false
           prerelease: false
 
+      - name: Trigger update katalog LIGHT Repo
+        env:
+          SITE_DEPLOY_KEY: ${{ secrets.SITE_DEPLOY_KEY }}
+        run: |
+          if [ -z "$SITE_DEPLOY_KEY" ]; then
+            echo "::warning::Secret SITE_DEPLOY_KEY belum diset; trigger katalog dilewati."
+            exit 0
+          fi
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SITE_DEPLOY_KEY" > "$HOME/.ssh/site_deploy_key"
+          chmod 600 "$HOME/.ssh/site_deploy_key"
+          ssh-keyscan -H github.com >> "$HOME/.ssh/known_hosts" 2>/dev/null || true
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/site_deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          rm -rf "$RUNNER_TEMP/catalog-trigger"
+          git clone --depth 1 --branch catalog-trigger git@github.com:LIGHTKRUSHER/light-krusher-shizuku-repo.git "$RUNNER_TEMP/catalog-trigger"
+          cd "$RUNNER_TEMP/catalog-trigger"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit --allow-empty -m "trigger: ${GITHUB_REPOSITORY} ${GITHUB_REF_NAME:-${GITHUB_SHA}}"
+          git push origin catalog-trigger
+
       - name: Send FCM update notification
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
