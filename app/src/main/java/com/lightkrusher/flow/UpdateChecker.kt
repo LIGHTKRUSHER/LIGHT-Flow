@@ -3,6 +3,7 @@ package com.lightkrusher.flow
 import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -105,8 +106,13 @@ object UpdateChecker {
         return false
     }
 
-    fun downloadedApkFile(context: Context, fileName: String): File =
-        File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), fileName)
+    fun downloadedApkFile(context: Context, fileName: String): File {
+        return if (Build.VERSION.SDK_INT >= 29) {
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), fileName)
+        } else {
+            File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), fileName)
+        }
+    }
 
     fun startDownload(context: Context, release: FlowRelease, fileName: String): Long {
         val url = release.apkUrl ?: return -1L
@@ -118,7 +124,41 @@ object UpdateChecker {
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setAllowedOverMetered(true)
             .setAllowedOverRoaming(false)
-            .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
+        // Public Downloads on Android 10+ so the Shizuku shell can copy the APK
+        // to /data/local/tmp and run `pm install -r` for a true one-tap update.
+        if (Build.VERSION.SDK_INT >= 29) {
+            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+        } else {
+            request.setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
+        }
         return dm.enqueue(request)
+    }
+
+    data class InstallResult(val ok: Boolean, val message: String)
+
+    /** One-tap update: copy the downloaded APK to /data/local/tmp and run `pm install -r` via Shizuku. */
+    fun installViaShizuku(file: File, timeoutMs: Long = 180_000L): InstallResult {
+        if (!Shell.granted()) {
+            return InstallResult(false, L.t(
+                "Shizuku belum aktif atau izin belum diberikan",
+                "Shizuku is not running or permission not granted"
+            ))
+        }
+        if (!file.exists()) {
+            return InstallResult(false, L.t(
+                "File APK update nggak ketemu",
+                "Update APK file not found"
+            ))
+        }
+        val quoted = "'" + file.absolutePath.replace("'", "'\\''") + "'"
+        val remote = "/data/local/tmp/light_flow_update.apk"
+        val cmd = "cp $quoted $remote && pm install -r $remote; rc=\$?; rm -f $remote; exit \$rc"
+        return try {
+            val r = Shell.exec(cmd, timeoutMs)
+            val out = r.output.replace(Regex("\\s+"), " ").trim()
+            InstallResult(r.ok, out.ifBlank { if (r.ok) "Success" else "exit ${r.exit}" })
+        } catch (t: Throwable) {
+            InstallResult(false, t.message ?: t.javaClass.simpleName)
+        }
     }
 }

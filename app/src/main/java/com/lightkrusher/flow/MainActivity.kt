@@ -45,6 +45,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.firebase.messaging.FirebaseMessaging
 import rikka.shizuku.Shizuku
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -134,6 +135,68 @@ class MainActivity : AppCompatActivity() {
     private val bannerHandler = Handler(Looper.getMainLooper())
     private val bannerHideRunnable = Runnable { hideBanner() }
 
+    // v1.1.0: overlay preferences, session summary, live CPU/GPU monitor
+    private lateinit var overlayCornerHost: LinearLayout
+    private lateinit var overlayContentHost: LinearLayout
+    private lateinit var sessionText: TextView
+    private lateinit var liveMonitorText: TextView
+    private var liveStream: Shell.Stream? = null
+    private var liveBusy = false
+    private var prevLiveTotal = -1L
+    private var prevLiveIdle = -1L
+    private var liveTickPosted = false
+
+    private data class LiveInfo(
+        val cpuPct: Int?,
+        val cpuAvgMhz: Int?,
+        val cpuMaxMhz: Int?,
+        val cpuTempC: Float?,
+        val gpuTempC: Float?,
+        val gpuModel: String?,
+        val gpuBusy: Int?,
+        val gpuMhz: Int?
+    )
+
+    private val liveTick = object : Runnable {
+        override fun run() {
+            liveTickPosted = false
+            if (!inForeground) return
+            if (currentTab != 2) return
+            if (!liveBusy) {
+                liveBusy = true
+                executor.execute {
+                    val info = try {
+                        collectLiveInfo()
+                    } catch (_: Throwable) {
+                        LiveInfo(null, null, null, null, null, null, null, null)
+                    }
+                    runOnUiThread {
+                        liveBusy = false
+                        if (!isFinishing && !isDestroyed) updateLiveMonitorView(info)
+                    }
+                }
+            }
+            postLiveTick(1000L)
+        }
+    }
+
+    private fun postLiveTick(delayMs: Long) {
+        if (liveTickPosted) return
+        liveTickPosted = true
+        bannerHandler.postDelayed(liveTick, delayMs)
+    }
+
+    private fun startLiveMonitor() {
+        prevLiveTotal = -1L
+        prevLiveIdle = -1L
+        postLiveTick(300L)
+    }
+
+    private fun stopLiveMonitor() {
+        bannerHandler.removeCallbacks(liveTick)
+        liveTickPosted = false
+    }
+
     private val downloadReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
@@ -159,6 +222,7 @@ class MainActivity : AppCompatActivity() {
                     toast("Izin Shizuku ditolak")
                     syncControls()
                 }
+                ensureAutoModeService()
                 refreshStatusAsync()
             }
         }
@@ -167,6 +231,7 @@ class MainActivity : AppCompatActivity() {
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
         runOnUiThread {
             refreshStatusPill()
+            ensureAutoModeService()
             refreshStatusAsync()
         }
     }
@@ -228,8 +293,17 @@ class MainActivity : AppCompatActivity() {
         checkPendingUpdateDownload()
         if (prefs.updateReadyPending) showUpdateReadyDialog()
         handleOverlayOnResume()
+        ensureAutoModeService()
         if (prefs.smoothActive) ThermalGuardService.start(applicationContext)
+        updateSessionCard()
+        startLiveMonitor()
         refreshStatusAsync()
+    }
+
+    private fun ensureAutoModeService() {
+        if (prefs.autoModeEnabled && Shell.granted()) {
+            AutoModeService.start(applicationContext)
+        }
     }
 
     private fun handleOverlayOnResume() {
@@ -258,10 +332,17 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         inForeground = false
+        stopLiveMonitor()
         super.onPause()
     }
 
     override fun onDestroy() {
+        stopLiveMonitor()
+        try {
+            liveStream?.close()
+        } catch (_: Throwable) {
+        }
+        liveStream = null
         bannerHandler.removeCallbacks(bannerHideRunnable)
         try {
             unregisterReceiver(downloadReceiver)
@@ -375,6 +456,7 @@ class MainActivity : AppCompatActivity() {
         pageTune = page()
         pageTune.addView(buildRefreshCard())
         pageTune.addView(buildTuneCard())
+        pageTune.addView(buildLiveCard())
 
         pageInfo = page()
         pageInfo.addView(buildAboutCard())
@@ -494,6 +576,11 @@ class MainActivity : AppCompatActivity() {
             t.indicator.background = shapeBg(this, if (active) color(R.color.flow_cyan) else Color.TRANSPARENT, 50)
         }
         scroll.scrollTo(0, 0)
+        if (index == 2 && inForeground) {
+            bannerHandler.removeCallbacks(liveTick)
+            liveTickPosted = false
+            postLiveTick(50L)
+        }
     }
 
     private fun card(): LinearLayout = LinearLayout(this).apply {
@@ -796,6 +883,12 @@ class MainActivity : AppCompatActivity() {
                 color(R.color.flow_text_dim)
             ).apply { setPadding(0, dp(11), 0, 0) }
         )
+        addSwitchRow(
+            card,
+            "auto_mode",
+            "Auto Mode + Profil per Game",
+            "Pas game dicentang dibuka, profilnya otomatis diterapin; dibalikin pas keluar. Butuh izin Usage Access (dikasih via Shizuku)."
+        )
         capsText = makeText("Aktifkan Shizuku buat cek dukungan cmd game.", 11f, color(R.color.flow_cyan_soft)).apply {
             setPadding(0, dp(8), 0, 0)
         }
@@ -898,8 +991,45 @@ class MainActivity : AppCompatActivity() {
         addSwitchRow(
             card,
             "overlay_monitor",
-            "Monitor FPS Asli & Suhu (Overlay)",
-            "Pill real FPS + suhu di atas game, tembus sentuhan. Butuh izin overlay."
+            "Monitor FPS Asli, Suhu & CPU (Overlay)",
+            "Muncul cuma di dalam game yang dicentang: [60 FPS | 38°C | CPU 42%]. Tembus sentuhan, butuh izin overlay."
+        )
+        val posLabel = makeText("Posisi overlay", 11.5f, color(R.color.flow_text_dim), bold = true).apply {
+            setPadding(0, dp(10), 0, dp(7))
+        }
+        card.addView(posLabel)
+        val posScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        overlayCornerHost = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        posScroll.addView(
+            overlayCornerHost,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        card.addView(posScroll)
+        card.addView(
+            makeText("Isi overlay", 11.5f, color(R.color.flow_text_dim), bold = true).apply {
+                setPadding(0, dp(12), 0, dp(7))
+            }
+        )
+        val contentScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        overlayContentHost = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        contentScroll.addView(
+            overlayContentHost,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        card.addView(contentScroll)
+        sessionText = makeText("", 11.5f, color(R.color.flow_text_muted)).apply {
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        card.addView(sessionText)
+        card.addView(
+            View(this).apply {
+                setBackgroundColor(withAlpha(color(R.color.flow_border), 0.6f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+            }
         )
         addSwitchRow(card, "fixed_perf", "Fixed Performance Mode", fixedPerfDesc, last = true)
         card.addView(
@@ -923,6 +1053,258 @@ class MainActivity : AppCompatActivity() {
             }
         )
         return card
+    }
+
+    private fun buildLiveCard(): View {
+        val card = card()
+        card.addView(
+            sectionHeader(
+                R.drawable.ic_speed,
+                L.t("Monitor Live CPU/GPU", "Live CPU/GPU Monitor"),
+                L.t("Update tiap 1 detik via Shizuku + sysfs", "Updates every second via Shizuku + sysfs")
+            )
+        )
+        liveMonitorText = makeText("Baca monitor…", 12.5f, color(R.color.flow_text_dim)).apply {
+            setPadding(0, dp(12), 0, 0)
+            setLineSpacing(dp(4).toFloat(), 1.1f)
+        }
+        card.addView(liveMonitorText)
+        card.addView(
+            makeText(
+                L.t(
+                    "Di ColorOS beberapa file GPU (load/frekuensi) dibatasi SELinux; model & suhu GPU tetap kebaca kalau sysfs ngizinin.",
+                    "On ColorOS some GPU files (load/frequency) are restricted by SELinux; GPU model & temp still show when sysfs allows it."
+                ),
+                10.5f,
+                color(R.color.flow_text_muted)
+            ).apply { setPadding(0, dp(9), 0, 0) }
+        )
+        return card
+    }
+
+    private fun renderOverlayChips() {
+        if (!::overlayCornerHost.isInitialized || !::overlayContentHost.isInitialized) return
+        overlayCornerHost.removeAllViews()
+        val corners = listOf("Kanan Atas" to 0, "Kiri Atas" to 1, "Kanan Bawah" to 2, "Kiri Bawah" to 3)
+        val corner = prefs.overlayCorner
+        for ((label, idx) in corners) {
+            val tv = chipView(L.tr(label), idx == corner) {
+                prefs.overlayCorner = idx
+                renderOverlayChips()
+            }
+            overlayCornerHost.addView(
+                tv,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(8) }
+            )
+        }
+        overlayContentHost.removeAllViews()
+        val compact = chipView(L.tr("FPS + Suhu"), !prefs.overlayShowCpu) {
+            prefs.overlayShowCpu = false
+            renderOverlayChips()
+        }
+        val full = chipView(L.tr("FPS + Suhu + CPU"), prefs.overlayShowCpu) {
+            prefs.overlayShowCpu = true
+            renderOverlayChips()
+        }
+        overlayContentHost.addView(
+            compact,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(8) }
+        )
+        overlayContentHost.addView(
+            full,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+    }
+
+    private fun updateSessionCard() {
+        if (!::sessionText.isInitialized) return
+        val s = SessionSummary.decode(prefs.lastSession)
+        if (s == null) {
+            sessionText.setTextColor(color(R.color.flow_text_muted))
+            sessionText.text = L.t(
+                "Belum ada sesi game. Nyalain overlay, buka game tercentang, nanti ringkasan sesi muncul di sini.",
+                "No game session yet. Turn on the overlay, open a checked game, and the summary will show up here."
+            )
+            return
+        }
+        val name = try {
+            Games.appLabel(this, s.pkg)
+        } catch (_: Throwable) {
+            s.pkg
+        }
+        val mins = s.durationSec / 60
+        val secs = s.durationSec % 60
+        val dur = if (mins > 0) "${mins}m ${secs}s" else "${secs}s"
+        val temp = if (s.maxTempTenths > 0) String.format(Locale.US, "%.1f°C", s.maxTempTenths / 10f) else "--"
+        val batt = if (s.batteryStart >= 0 && s.batteryEnd >= 0) {
+            val drop = s.batteryStart - s.batteryEnd
+            val sign = if (drop >= 0) "-" else "+"
+            L.t(
+                "Baterai ${s.batteryStart}% → ${s.batteryEnd}% ($sign${kotlin.math.abs(drop)}%)",
+                "Battery ${s.batteryStart}% → ${s.batteryEnd}% ($sign${kotlin.math.abs(drop)}%)"
+            )
+        } else {
+            L.t("Baterai —", "Battery —")
+        }
+        sessionText.setTextColor(color(R.color.flow_text_dim))
+        sessionText.text = L.t(
+            "Sesi terakhir · $name ($dur)\nAvg ${s.avgFps} FPS · Min ${s.minFps} FPS · Suhu maks $temp\n$batt",
+            "Last session · $name ($dur)\nAvg ${s.avgFps} FPS · Min ${s.minFps} FPS · Max temp $temp\n$batt"
+        )
+    }
+
+    private fun liveShell(): Shell.Stream {
+        val existing = liveStream
+        if (existing != null) return existing
+        val s = Shell.Stream()
+        liveStream = s
+        return s
+    }
+
+    private fun readSysText(path: String): String? = try {
+        File(path).readText().trim()
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun collectLiveInfo(): LiveInfo {
+        var cpuPct: Int? = null
+        if (Shell.granted()) {
+            try {
+                val r = liveShell().exec("head -1 /proc/stat", 1500L)
+                if (r.ok) {
+                    val parts = r.output.lines().firstOrNull()?.trim()?.split(Regex("\\s+")) ?: emptyList()
+                    if (parts.size >= 5 && parts[0] == "cpu") {
+                        var total = 0L
+                        var idle = 0L
+                        val upto = minOf(parts.size, 9)
+                        for (i in 1 until upto) {
+                            val v = parts[i].toLongOrNull() ?: continue
+                            total += v
+                            if (i == 4 || i == 5) idle += v
+                        }
+                        if (total > 0L) {
+                            val pTotal = prevLiveTotal
+                            val pIdle = prevLiveIdle
+                            prevLiveTotal = total
+                            prevLiveIdle = idle
+                            if (pTotal >= 0L && total > pTotal) {
+                                val dTotal = total - pTotal
+                                val dIdle = (idle - pIdle).coerceAtLeast(0L)
+                                cpuPct = ((dTotal - dIdle) * 100.0 / dTotal).toInt().coerceIn(0, 100)
+                            }
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        var sumKhz = 0L
+        var maxKhz = 0L
+        var coreCount = 0
+        for (i in 0 until 16) {
+            val khz = readSysText("/sys/devices/system/cpu/cpu$i/cpufreq/scaling_cur_freq")?.toLongOrNull() ?: continue
+            sumKhz += khz
+            if (khz > maxKhz) maxKhz = khz
+            coreCount++
+        }
+        val cpuAvgMhz = if (coreCount > 0) (sumKhz / coreCount / 1000L).toInt() else null
+        val cpuMaxMhz = if (coreCount > 0) (maxKhz / 1000L).toInt() else null
+        var cpuTemp = -1f
+        var gpuTemp = -1f
+        try {
+            val zones = File("/sys/class/thermal").listFiles { f -> f.name.startsWith("thermal_zone") } ?: emptyArray()
+            for (z in zones) {
+                val type = readSysText(File(z, "type").absolutePath)?.lowercase(Locale.US) ?: continue
+                val raw = readSysText(File(z, "temp").absolutePath)?.toFloatOrNull() ?: continue
+                val c = if (raw > 1000f) raw / 1000f else raw
+                if (type.contains("gpu")) {
+                    if (c > gpuTemp) gpuTemp = c
+                } else if (type.contains("cpu") || type.contains("cpuss")) {
+                    if (type.contains("usr") || type.contains("cpuss")) {
+                        if (c > cpuTemp) cpuTemp = c
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        val gpuModel = readSysText("/sys/kernel/gpu/gpu_model")
+            ?.takeIf { it.isNotBlank() && !it.contains("No such") }
+        var gpuBusy: Int? = null
+        for (path in listOf(
+            "/sys/kernel/gpu/gpu_busy",
+            "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
+            "/sys/class/kgsl/kgsl-3d0/gpubusy"
+        )) {
+            val raw = readSysText(path) ?: continue
+            val nums = Regex("\\d+").findAll(raw).map { it.value }.toList()
+            if (nums.isEmpty()) continue
+            if (path.endsWith("gpubusy") && nums.size >= 2) {
+                val busy = nums[0].toLongOrNull() ?: continue
+                val all = nums[1].toLongOrNull() ?: continue
+                if (all > 0L) {
+                    gpuBusy = (busy * 100.0 / all).toInt().coerceIn(0, 100)
+                    break
+                }
+            } else {
+                gpuBusy = nums[0].toIntOrNull()?.coerceIn(0, 100)
+                if (gpuBusy != null) break
+            }
+        }
+        var gpuMhz: Int? = null
+        for (path in listOf(
+            "/sys/class/kgsl/kgsl-3d0/clock_mhz",
+            "/sys/class/kgsl/kgsl-3d0/gpuclk",
+            "/sys/kernel/gpu/gpu_clock"
+        )) {
+            val v = readSysText(path)?.toLongOrNull() ?: continue
+            if (v <= 0L) continue
+            gpuMhz = when {
+                v > 1_000_000L -> (v / 1_000_000L).toInt()
+                v > 10_000L -> (v / 1000L).toInt()
+                else -> v.toInt()
+            }
+            break
+        }
+        return LiveInfo(
+            cpuPct = cpuPct,
+            cpuAvgMhz = cpuAvgMhz,
+            cpuMaxMhz = cpuMaxMhz,
+            cpuTempC = if (cpuTemp > 0f) cpuTemp else null,
+            gpuTempC = if (gpuTemp > 0f) gpuTemp else null,
+            gpuModel = gpuModel,
+            gpuBusy = gpuBusy,
+            gpuMhz = gpuMhz
+        )
+    }
+
+    private fun updateLiveMonitorView(info: LiveInfo) {
+        if (!::liveMonitorText.isInitialized) return
+        val load = info.cpuPct?.let { "$it%" } ?: "--"
+        val freq = if (info.cpuAvgMhz != null) {
+            val max = if (info.cpuMaxMhz != null) " (max ${info.cpuMaxMhz})" else ""
+            "${info.cpuAvgMhz} MHz$max"
+        } else "--"
+        val cTemp = info.cpuTempC?.let { String.format(Locale.US, "%.1f°C", it) } ?: "--"
+        val gTemp = info.gpuTempC?.let { String.format(Locale.US, "%.1f°C", it) } ?: "--"
+        val model = info.gpuModel?.takeIf { it.isNotBlank() } ?: "--"
+        val parts = ArrayList<String>()
+        info.gpuBusy?.let { parts.add("$it%") }
+        info.gpuMhz?.let { parts.add("$it MHz") }
+        val gLive = if (parts.isEmpty()) L.t("load/freq —", "load/freq —") else parts.joinToString(" · ")
+        liveMonitorText.text = L.t(
+            "CPU  : $load · $freq\nSuhu : CPU $cTemp · GPU $gTemp\nGPU  : $model · $gLive",
+            "CPU  : $load · $freq\nTemp : CPU $cTemp · GPU $gTemp\nGPU  : $model · $gLive"
+        )
     }
 
     private fun addSwitchRow(card: LinearLayout, key: String, title: String, subtitle: String, last: Boolean = false) {
@@ -1128,11 +1510,14 @@ class MainActivity : AppCompatActivity() {
         switches["blur_off"]?.isChecked = prefs.blurOff
         switches["scan_off"]?.isChecked = prefs.scanOff
         switches["overlay_monitor"]?.isChecked = prefs.overlayEnabled
+        switches["auto_mode"]?.isChecked = prefs.autoModeEnabled
         switches["fixed_perf"]?.isChecked = prefs.fixedPerf
         suppressSwitch = false
         applyFixedPerfAvailability()
         renderRefreshChips()
         renderDownscaleChips()
+        renderOverlayChips()
+        updateSessionCard()
         updateHeroMeta()
         updateGameCountCell()
     }
@@ -1215,6 +1600,22 @@ class MainActivity : AppCompatActivity() {
             col.addView(
                 makeText(sub, 10.5f, color(R.color.flow_text_muted)).apply {
                     setPadding(0, dp(2), 0, 0)
+                }
+            )
+            val prof = prefs.gameProfile(g.pkg)
+            val profLabel = buildString {
+                append("Auto: ")
+                append(if (prof.isExtreme) "EXTREME 60" else "SMOOTH 60")
+                append(" · downscale ")
+                append(if (prof.downscale > 0) FlowEngine.ratioString(prof.downscale) + "x" else L.t("off", "off"))
+                append(" · ")
+                append(L.t("atur", "edit"))
+                append(" ›")
+            }
+            col.addView(
+                makeText(profLabel, 10.5f, color(R.color.flow_cyan), bold = true).apply {
+                    setPadding(0, dp(4), 0, 0)
+                    setOnClickListener { showGameProfileDialog(g) }
                 }
             )
             row.addView(col)
@@ -1500,6 +1901,10 @@ class MainActivity : AppCompatActivity() {
             handleOverlayToggle(checked)
             return
         }
+        if (key == "auto_mode") {
+            handleAutoModeToggle(checked)
+            return
+        }
         if (busy) {
             toast("Masih ada proses jalan, tunggu sebentar…")
             syncControls()
@@ -1547,6 +1952,113 @@ class MainActivity : AppCompatActivity() {
             toast(L.t("Overlay FPS nonaktif", "FPS overlay disabled"))
         }
         syncControls()
+    }
+
+    private fun handleAutoModeToggle(on: Boolean) {
+        if (!on) {
+            prefs.autoModeEnabled = false
+            AutoModeService.disable(applicationContext)
+            syncControls()
+            toast(L.t("Auto Mode nonaktif", "Auto Mode off"))
+            return
+        }
+        if (!Shell.granted()) {
+            syncControls()
+            runWithPermission { enableAutoMode() }
+            return
+        }
+        enableAutoMode()
+    }
+
+    private fun enableAutoMode() {
+        prefs.autoModeEnabled = true
+        AutoModeService.start(applicationContext)
+        executor.execute {
+            try {
+                Foreground.ensureUsageAccess(applicationContext)
+            } catch (_: Throwable) {
+            }
+        }
+        syncControls()
+        toast(L.t("Auto Mode aktif — buka game tercentang", "Auto Mode on — open a checked game"))
+    }
+
+    private fun showGameProfileDialog(g: GameInfo) {
+        var profile = prefs.gameProfile(g.pkg)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(6), dp(18), dp(4))
+        }
+        val desc = makeText("", 11.5f, color(R.color.flow_text_dim)).apply {
+            text = L.t(
+                "Profil ini dipakai Auto Mode pas ${g.name} dibuka, dan dibalikin pas keluar.",
+                "This profile is applied by Auto Mode when ${g.name} opens, and restored when you leave."
+            )
+            setPadding(0, 0, 0, dp(4))
+        }
+        box.addView(desc)
+        box.addView(
+            makeText("Mode", 11.5f, color(R.color.flow_text_dim), bold = true).apply {
+                setPadding(0, dp(8), 0, dp(7))
+            }
+        )
+        val modeHost = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        box.addView(modeHost)
+        box.addView(
+            makeText("OS Downscale", 11.5f, color(R.color.flow_text_dim), bold = true).apply {
+                setPadding(0, dp(12), 0, dp(7))
+            }
+        )
+        val dsScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val dsHost = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        dsScroll.addView(
+            dsHost,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        box.addView(dsScroll)
+        fun render() {
+            modeHost.removeAllViews()
+            for ((m, label) in listOf("smooth" to "SMOOTH 60", "extreme" to "EXTREME 60")) {
+                val tv = chipView(label, profile.mode == m) {
+                    profile = profile.copy(mode = m)
+                    render()
+                }
+                modeHost.addView(
+                    tv,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(8) }
+                )
+            }
+            dsHost.removeAllViews()
+            for (p in FlowEngine.DOWNSCALE_OPTIONS) {
+                val label = if (p == 0) L.t("Off", "Off") else FlowEngine.ratioString(p) + "x"
+                val tv = chipView(label, profile.downscale == p) {
+                    profile = profile.copy(downscale = p)
+                    render()
+                }
+                dsHost.addView(
+                    tv,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(8) }
+                )
+            }
+        }
+        render()
+        val d = AlertDialog.Builder(this)
+            .setTitle(L.t("Profil Auto · ${g.name}", "Auto profile · ${g.name}"))
+            .setView(box)
+            .setPositiveButton(L.tr("Simpan")) { _, _ ->
+                prefs.saveGameProfile(g.pkg, profile)
+                renderGames()
+            }
+            .setNegativeButton(L.tr("Batal"), null)
+            .create()
+        d.show()
+        styleDialog(d)
     }
 
     private fun toggleTitle(key: String, on: Boolean): String = when (key) {
@@ -1653,11 +2165,15 @@ class MainActivity : AppCompatActivity() {
                 .setTitle(L.tr("Restore Defaults?"))
                 .setMessage(
                     L.t(
-                        "Setelan yang diubah LIGHT-Flow (refresh rate, animasi, blur, scan, game mode, OS downscale, doze whitelist, fixed performance, surface pacing, thermal override, heads-up, soft-freeze standby bucket) dikembalikan ke kondisi normal. Thermal Guard juga dimatikan.",
-                        "Settings changed by LIGHT-Flow (refresh rate, animations, blur, scanning, game mode, OS downscale, doze whitelist, fixed performance, surface pacing, thermal override, heads-up, soft-freeze standby buckets) will be restored to normal. Thermal Guard is stopped as well."
+                        "Setelan yang diubah LIGHT-Flow (refresh rate, animasi, blur, scan, game mode, OS downscale, doze whitelist, fixed performance, surface pacing, thermal override, heads-up, soft-freeze standby bucket) dikembalikan ke kondisi normal. Thermal Guard & Auto Mode juga dimatikan.",
+                        "Settings changed by LIGHT-Flow (refresh rate, animations, blur, scanning, game mode, OS downscale, doze whitelist, fixed performance, surface pacing, thermal override, heads-up, soft-freeze standby buckets) will be restored to normal. Thermal Guard & Auto Mode are stopped as well."
                     )
                 )
                 .setPositiveButton(L.tr("Restore")) { _, _ ->
+                    if (prefs.autoModeEnabled) {
+                        prefs.autoModeEnabled = false
+                        AutoModeService.disable(applicationContext)
+                    }
                     val games = selectedGames()
                     runReport("Restore Defaults", true) { prog -> FlowEngine.restoreDefaults(applicationContext, games, prog) }
                 }
@@ -2153,7 +2669,7 @@ class MainActivity : AppCompatActivity() {
         val d = AlertDialog.Builder(this)
             .setTitle(L.t("Update tersedia: ${release.tag}", "Update available: ${release.tag}"))
             .setMessage(message)
-            .setPositiveButton(L.tr("Download Update")) { _, _ ->
+            .setPositiveButton(L.t("Download + Install (1 tap)", "Download + Install (1 tap)")) { _, _ ->
                 if (release.apkUrl.isNullOrBlank()) openUrl(release.htmlUrl) else startUpdateDownload(release)
             }
             .setNegativeButton(L.tr("Nanti")) { _, _ -> prefs.skippedUpdateVersion = release.version }
@@ -2172,7 +2688,7 @@ class MainActivity : AppCompatActivity() {
         val target = UpdateChecker.downloadedApkFile(this, fileName)
         if (target.exists() && prefs.updateDownloadVersion == release.version) {
             prefs.updateDownloadFile = fileName
-            showUpdateReadyDialog()
+            if (Shell.granted()) autoInstallUpdate(target, release.version) else showUpdateReadyDialog()
             return
         }
         val existingId = prefs.updateDownloadId
@@ -2204,12 +2720,61 @@ class MainActivity : AppCompatActivity() {
         val status = downloadStatus(id)
         if (status == DownloadManager.STATUS_SUCCESSFUL) {
             prefs.updateDownloadId = -1L
-            prefs.updateReadyPending = true
-            if (inForeground) showUpdateReadyDialog()
+            val fileName = prefs.updateDownloadFile
+            val file = if (fileName.isNotBlank()) UpdateChecker.downloadedApkFile(this, fileName) else null
+            if (Shell.granted() && file != null && file.exists()) {
+                prefs.updateReadyPending = false
+                autoInstallUpdate(file, prefs.updateDownloadVersion)
+            } else {
+                prefs.updateReadyPending = true
+                if (inForeground) showUpdateReadyDialog()
+            }
         } else if (status == DownloadManager.STATUS_FAILED) {
             prefs.updateDownloadId = -1L
             prefs.updateReadyPending = false
             showBanner(L.tr("Download update gagal"), L.tr("Coba lagi dari tab Info › Cek Update"), color(R.color.flow_red), 4500L)
+        }
+    }
+
+    private var updateInstalling = false
+
+    /** One-tap update: DownloadManager finishes -> copy to /data/local/tmp -> pm install -r via Shizuku. */
+    private fun autoInstallUpdate(file: File, version: String) {
+        if (updateInstalling) return
+        updateInstalling = true
+        val label = if (version.isBlank()) file.name else "v$version"
+        showBanner(
+            L.t("Menginstall update $label via Shizuku…", "Installing update $label via Shizuku…"),
+            file.name,
+            color(R.color.flow_cyan),
+            60_000L
+        )
+        executor.execute {
+            val result = UpdateChecker.installViaShizuku(file)
+            runOnUiThread {
+                updateInstalling = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (result.ok) {
+                    showBanner(
+                        L.t("Update $label terpasang ✓", "Update $label installed ✓"),
+                        L.t(
+                            "Kalau app belum nutup sendiri, buka ulang LIGHT-Flow biar versi baru kepakai.",
+                            "If the app hasn't closed itself yet, reopen LIGHT-Flow to use the new version."
+                        ),
+                        color(R.color.flow_green_soft),
+                        10_000L
+                    )
+                } else {
+                    prefs.updateReadyPending = true
+                    showBanner(
+                        L.tr("Install gagal"),
+                        result.message.take(140),
+                        color(R.color.flow_red),
+                        5000L
+                    )
+                    showUpdateReadyDialog()
+                }
+            }
         }
     }
 

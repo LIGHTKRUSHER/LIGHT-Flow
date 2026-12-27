@@ -173,6 +173,26 @@ object L {
         // Update dialog static bits
         "Download Update" to "Download Update",
         "GitHub" to "GitHub",
-        "Install" to "Install"
+        "Install" to "Install",
+
+        // v1.1.0: Auto Mode, Overlay 2.0, session summary, live monitor
+        "Auto Mode + Profil per Game" to "Auto Mode + Per-Game Profile",
+        "Pas game dicentang dibuka, profilnya otomatis diterapin; dibalikin pas keluar. Butuh izin Usage Access (dikasih via Shizuku)." to
+            "When a checked game opens its profile is applied automatically; restored when you leave. Needs Usage Access (granted via Shizuku).",
+        "Monitor FPS Asli, Suhu & CPU (Overlay)" to "Real FPS, Temp & CPU Monitor (Overlay)",
+        "Muncul cuma di dalam game yang dicentang: [60 FPS | 38°C | CPU 42%]. Tembus sentuhan, butuh izin overlay." to
+            "Only shows inside checked games: [60 FPS | 38°C | CPU 42%]. Touch-through, needs overlay permission.",
+        "Posisi overlay" to "Overlay position",
+        "Isi overlay" to "Overlay content",
+        "Kanan Atas" to "Top Right",
+        "Kiri Atas" to "Top Left",
+        "Kanan Bawah" to "Bottom Right",
+        "Kiri Bawah" to "Bottom Left",
+        "FPS + Suhu" to "FPS + Temp",
+        "FPS + Suhu + CPU" to "FPS + Temp + CPU",
+        "Simpan" to "Save",
+        "Off" to "Off",
+        "Baca monitor…" to "Reading monitor…",
+        "Baca monitor… " to "Reading monitor… "
     )
 }

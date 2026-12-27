@@ -395,6 +395,60 @@ object FlowEngine {
         return report.copy(title = tt("EXTREME 60 diterapkan", "EXTREME 60 applied"))
     }
 
+    /** Single-game profile applied/restored by Auto Mode. Does not overwrite the manual global toggles. */
+    fun applyAutoProfile(
+        ctx: Context,
+        game: GameInfo,
+        profile: GameProfile,
+        onProgress: (String) -> Unit = {}
+    ): RunReport {
+        val prefs = Prefs(ctx)
+        ensureBackup(ctx)
+        prefs.refreshTarget = PRESET_REFRESH
+        prefs.animFast = true
+        prefs.blurOff = true
+        prefs.scanOff = true
+        prefs.smoothActive = true
+        prefs.thermalResetEngaged = false
+        prefs.fixedPerfApplied = profile.isExtreme
+        prefs.frozenApps = emptySet()
+        prefs.activeGames = setOf(game.pkg)
+        ThermalGuardService.start(ctx)
+
+        val caps = gameCapabilities()
+        val steps = ArrayList<Pair<String, String>>()
+        val hz = "$PRESET_REFRESH.0"
+        steps.add(tt("Kunci layar ${PRESET_REFRESH}Hz (min)", "Lock screen ${PRESET_REFRESH}Hz (min)") to put("system", "min_refresh_rate", hz))
+        steps.add(tt("Kunci layar ${PRESET_REFRESH}Hz (peak)", "Lock screen ${PRESET_REFRESH}Hz (peak)") to put("system", "peak_refresh_rate", hz))
+        for ((k, label) in ANIM_KEYS) {
+            steps.add(label to put("global", k, "0.5"))
+        }
+        steps.add(tt("Matikan blur jendela", "Disable window blur") to put("global", "disable_window_blur", "1"))
+        steps.add(tt("Kurangi scan Wi-Fi", "Reduce Wi-Fi scanning") to put("global", "wifi_scan_always_enabled", "0"))
+        steps.add(tt("Kurangi scan Bluetooth", "Reduce Bluetooth scanning") to put("global", "ble_scan_always_enabled", "0"))
+        steps.add(tt("Matikan hemat baterai", "Turn off battery saver") to put("global", "low_power", "0"))
+        steps.add(
+            tt("Matikan adaptive power saver", "Disable adaptive power saver") to
+                "cmd power set-adaptive-power-saver-enabled false"
+        )
+        if (profile.isExtreme) {
+            steps.add("Fixed Performance Mode" to "cmd power set-fixed-performance-mode-enabled true")
+        }
+
+        val results = ArrayList<CmdResult>()
+        for ((label, cmd) in steps) {
+            results.add(runStep(label, cmd, 20000L, onProgress))
+        }
+        results.addAll(surfacePacingSteps(onProgress))
+        results.addAll(gameSteps(listOf(game), caps, profile.downscale, onProgress))
+        results.addAll(softFreezeSteps(ctx, listOf(game), onProgress))
+        val title = L.t(
+            "Auto Mode · ${game.name} · ${if (profile.isExtreme) "EXTREME" else "SMOOTH"} 60",
+            "Auto Mode · ${game.name} · ${if (profile.isExtreme) "EXTREME" else "SMOOTH"} 60"
+        )
+        return RunReport(title, results)
+    }
+
     fun applyGameMode(ctx: Context, games: List<GameInfo>, onProgress: (String) -> Unit = {}): RunReport {
         val caps = gameCapabilities()
         val prefs = Prefs(ctx)

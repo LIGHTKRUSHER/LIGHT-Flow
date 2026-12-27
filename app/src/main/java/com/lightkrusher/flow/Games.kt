@@ -51,6 +51,21 @@ object Games {
         pkg
     }
 
+    /** Installed games filtered by the per-game checkboxes in the Game tab. */
+    fun selectedGames(ctx: Context, prefs: Prefs): List<GameInfo> {
+        val installed = installedGames(ctx, prefs.customGames)
+        val enabled = prefs.enabledGames() ?: return installed
+        return installed.filter { enabled.contains(it.pkg) }
+    }
+
+    /** True when pkg is a checked game (used by Auto Mode and the overlay). */
+    fun isSelected(ctx: Context, prefs: Prefs, pkg: String): Boolean {
+        val enabled = prefs.enabledGames()
+        if (enabled != null && !enabled.contains(pkg)) return false
+        if (!isInstalled(ctx, pkg)) return false
+        return CATALOG.any { it.pkg == pkg } || prefs.customGames.contains(pkg)
+    }
+
     /** Installed catalog games (catalog order) + installed custom packages. */
     fun installedGames(ctx: Context, custom: Set<String>): List<GameInfo> {
         val out = ArrayList<GameInfo>()

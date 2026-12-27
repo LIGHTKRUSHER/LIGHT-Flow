@@ -3,4 +3,7 @@
     <string name="app_name">LIGHT-Flow</string>
     <string name="push_update_title">LIGHT-Flow %1$s is available</string>
     <string name="push_update_body">A new update is out — open the app to check &amp; download.</string>
+    <string name="tile_smooth">SMOOTH 60</string>
+    <string name="tile_restore">Restore Defaults</string>
+    <string name="tile_overlay">Overlay FPS</string>
 </resources>

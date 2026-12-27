@@ -127,4 +127,47 @@ class Prefs(context: Context) {
     var updateReadyPending: Boolean
         get() = sp.getBoolean("update_ready_pending", false)
         set(v) = sp.edit().putBoolean("update_ready_pending", v).apply()
+
+    // ---- v1.1.0: Auto Mode, Overlay 2.0, session summary ----
+
+    var autoModeEnabled: Boolean
+        get() = sp.getBoolean("auto_mode_enabled", false)
+        set(v) = sp.edit().putBoolean("auto_mode_enabled", v).apply()
+
+    /** 0 = top-right, 1 = top-left, 2 = bottom-right, 3 = bottom-left. */
+    var overlayCorner: Int
+        get() = sp.getInt("overlay_corner", 0).coerceIn(0, 3)
+        set(v) = sp.edit().putInt("overlay_corner", v.coerceIn(0, 3)).apply()
+
+    /** true = [FPS | temp | CPU], false = [FPS | temp]. Default true (CPU shown). */
+    var overlayShowCpu: Boolean
+        get() = sp.getBoolean("overlay_show_cpu", true)
+        set(v) = sp.edit().putBoolean("overlay_show_cpu", v).apply()
+
+    /** Profile for a game; defaults to SMOOTH 60 with the current global downscale. */
+    fun gameProfile(pkg: String): GameProfile {
+        val raw = sp.getString("game_profile_$pkg", null)
+        return GameProfile.decode(raw) ?: GameProfile("smooth", gameDownscale)
+    }
+
+    fun saveGameProfile(pkg: String, profile: GameProfile) {
+        sp.edit().putString("game_profile_$pkg", profile.encode()).apply()
+    }
+
+    var lastSession: String?
+        get() = sp.getString("last_session", null)
+        set(v) = sp.edit().putString("last_session", v).apply()
+
+    var autoAppliedGame: String?
+        get() = sp.getString("auto_applied_game", null)
+        set(v) = sp.edit().putString("auto_applied_game", v).apply()
+
+    var autoAppliedProfile: String?
+        get() = sp.getString("auto_applied_profile", null)
+        set(v) = sp.edit().putString("auto_applied_profile", v).apply()
+
+    /** Manual tuning snapshot saved before Auto Mode applies a profile. */
+    var autoPrevState: String?
+        get() = sp.getString("auto_prev_state", null)
+        set(v) = sp.edit().putString("auto_prev_state", v).apply()
 }
