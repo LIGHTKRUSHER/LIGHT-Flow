@@ -349,6 +349,7 @@ class FpsOverlayService : Service() {
         }
         sb.append("]")
         tv.text = sb
+        setPillVisible(true)
     }
 
     // ---------------------------------------------------------------- session summary
