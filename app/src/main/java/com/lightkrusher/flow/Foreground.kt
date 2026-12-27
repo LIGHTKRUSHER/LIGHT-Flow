@@ -64,7 +64,24 @@ object Foreground {
                 ?: return null
             val now = System.currentTimeMillis()
             val from = if (lastQueryEnd > 0L) (lastQueryEnd - 800L).coerceAtMost(now) else (now - 30 * 60_000L)
-            val events = usm.queryEvents(from, now) ?: return null
+            var found = lastForegroundEvent(usm, from, now)
+            if (found == null) {
+                // No new foreground event since the last tick (the same app is still
+                // on screen). Re-read a short lookback window so we don't fall back to
+                // an expensive dumpsys on every second while a game is running.
+                val wideFrom = (now - 10 * 60_000L).coerceAtLeast(0L)
+                if (wideFrom < from) found = lastForegroundEvent(usm, wideFrom, now)
+            }
+            lastQueryEnd = now
+            found
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun lastForegroundEvent(usm: UsageStatsManager, from: Long, to: Long): String? {
+        return try {
+            val events = usm.queryEvents(from, to) ?: return null
             var found: String? = null
             val ev = UsageEvents.Event()
             while (events.hasNextEvent()) {
@@ -75,7 +92,6 @@ object Foreground {
                     if (!pkg.isNullOrBlank()) found = pkg
                 }
             }
-            lastQueryEnd = now
             found
         } catch (_: Throwable) {
             null
